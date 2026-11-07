@@ -7,6 +7,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/NSR10.Core.Tests/NSR10.Core.Tests.csproj" />
+    <Project Path="tests/NSR10.EtabsAdapter.Tests/NSR10.EtabsAdapter.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/DevHarness/DevHarness.csproj" />
