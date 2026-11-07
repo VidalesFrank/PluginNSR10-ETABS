@@ -2,122 +2,131 @@ using System;
 using System.Drawing;
 using System.Windows.Forms;
 using ETABSv1;
+using NSR10.EtabsAdapter;
 
 namespace NSR10.Plugin;
 
-/// <summary>
-/// Formulario principal del plugin — Fase 0: solo muestra el nombre del modelo abierto.
-/// Debe ser NO modal (usar Show, no ShowDialog) y, al cerrarse, llamar a
-/// <see cref="cPluginCallback.Finish"/> para liberar a ETABS.
-/// </summary>
-public sealed class FormPrincipal : Form
+/// <summary>Formulario principal del plugin (no modal). Un TabControl con las 6 pestañas
+/// del flujo NSR-10. Debe llamar a <see cref="cPluginCallback.Finish"/> al cerrarse,
+/// si no ETABS queda colgado.</summary>
+public sealed partial class FormPrincipal : Form
 {
-    private readonly cSapModel _modelo;
     private readonly cPluginCallback _callback;
-    private int _codigoSalida;
+    private readonly EstadoPlugin _estado;
+
+    private TabControl _tabs = null!;
+    private TabPage _tabSitio = null!, _tabCasos = null!, _tabModal = null!,
+                    _tabFhe = null!, _tabIrreg = null!, _tabAjuste = null!;
+    private Label _lblStatus = null!;
 
     public FormPrincipal(cSapModel modelo, cPluginCallback callback)
     {
-        _modelo = modelo ?? throw new ArgumentNullException(nameof(modelo));
         _callback = callback ?? throw new ArgumentNullException(nameof(callback));
-        _codigoSalida = 0;
+        var sesion = new EtabsSession(modelo);
+        _estado = new EstadoPlugin(sesion);
 
         ConstruirInterfaz();
+        try
+        {
+            _estado.Pisos = _estado.Modelo.ListarPisos();
+            _estado.CasosDetectados = _estado.Casos.ListarCasos();
+            if (_estado.Pisos.Count > 0)
+            {
+                _estado.PisoBase = _estado.Pisos.First().Nombre;      // más bajo
+                _estado.HnMetros = _estado.Pisos.Last().Elevacion
+                                   - _estado.Pisos.First().Elevacion;
+            }
+            PoblarPestaña_Sitio();
+            PoblarPestaña_Casos();
+            SetStatus($"Modelo: {sesion.GetRutaModelo()}");
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Error al inicializar: " + ex.Message, esError: true);
+        }
     }
 
     private void ConstruirInterfaz()
     {
-        Text = "NSR-10 ETABS — Fase 0";
-        // CenterParent no funciona sin Owner; con CenterScreen siempre queda visible.
+        Text = "NSR-10 ETABS — ajuste dinámico e irregularidades";
         StartPosition = FormStartPosition.CenterScreen;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        MinimizeBox = false;
+        FormBorderStyle = FormBorderStyle.Sizable;
+        MaximizeBox = true;
+        MinimizeBox = true;
         ShowInTaskbar = true;
-        ClientSize = new Size(520, 180);
-        Padding = new Padding(16);
+        ClientSize = new Size(1000, 640);
+        MinimumSize = new Size(900, 560);
         Font = new Font("Segoe UI", 9f);
 
-        // Sin esto, el formulario puede quedar detrás de la ventana de ETABS.
-        // TopMost temporal → en Shown se apaga para que no incomode encima de otros.
         TopMost = true;
-        Shown += (_, _) =>
-        {
-            TopMost = false;
-            Activate();
-            BringToFront();
-        };
+        Shown += (_, _) => { TopMost = false; Activate(); BringToFront(); };
 
-        var lblTitulo = new Label
-        {
-            Text = "Plugin NSR-10 cargado correctamente.",
-            AutoSize = true,
-            Location = new Point(16, 16),
-            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
-        };
+        _tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(12, 6) };
+        _tabSitio = new TabPage("1. Sitio");
+        _tabCasos = new TabPage("2. Casos");
+        _tabModal = new TabPage("3. Modal");
+        _tabFhe = new TabPage("4. FHE");
+        _tabIrreg = new TabPage("5. Irregularidades");
+        _tabAjuste = new TabPage("6. Ajuste");
+        _tabs.TabPages.AddRange(new[] { _tabSitio, _tabCasos, _tabModal, _tabFhe, _tabIrreg, _tabAjuste });
 
-        var lblEtiqueta = new Label
+        // Barra de status inferior (no StatusStrip porque el botón cerrar global lo deja feo).
+        var panelStatus = new Panel
         {
-            Text = "Modelo abierto:",
-            AutoSize = true,
-            Location = new Point(16, 50),
+            Dock = DockStyle.Bottom,
+            Height = 28,
+            BackColor = SystemColors.ControlLight,
         };
-
-        var txtRuta = new TextBox
+        _lblStatus = new Label
         {
-            ReadOnly = true,
-            Location = new Point(16, 72),
-            Size = new Size(488, 23),
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = SystemColors.Window,
-            Text = ObtenerNombreModelo(),
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Padding = new Padding(10, 0, 10, 0),
+            Text = "Listo.",
         };
+        panelStatus.Controls.Add(_lblStatus);
 
-        var btnCerrar = new Button
-        {
-            Text = "Cerrar",
-            Location = new Point(416, 112),
-            Size = new Size(88, 28),
-            DialogResult = DialogResult.OK,
-        };
-        btnCerrar.Click += (_, _) => Close();
-        AcceptButton = btnCerrar;
-        CancelButton = btnCerrar;
+        Controls.Add(_tabs);
+        Controls.Add(panelStatus);
 
-        Controls.Add(lblTitulo);
-        Controls.Add(lblEtiqueta);
-        Controls.Add(txtRuta);
-        Controls.Add(btnCerrar);
+        ConstruirPestañaSitio();
+        ConstruirPestañaCasos();
+        ConstruirPestañaModal();
+        ConstruirPestañaFhe();
+        ConstruirPestañaIrregularidades();
+        ConstruirPestañaAjuste();
+
+        _tabs.SelectedIndexChanged += (_, _) => PestañaCambiada();
 
         FormClosed += FormPrincipal_FormClosed;
     }
 
-    private string ObtenerNombreModelo()
+    private void PestañaCambiada()
     {
+        // Las pestañas que necesitan datos frescos (modal, fhe, irreg, ajuste) se refrescan
+        // cuando se seleccionan. Así evitamos llamar a ETABS innecesariamente.
         try
         {
-            // true = incluye ruta completa. Si el modelo aún no tiene nombre, ETABS devuelve
-            // una cadena vacía o similar.
-            var ruta = _modelo.GetModelFilename(true);
-            return string.IsNullOrWhiteSpace(ruta) ? "(modelo sin guardar)" : ruta;
+            if (_tabs.SelectedTab == _tabModal) RefrescarPestaña_Modal();
+            else if (_tabs.SelectedTab == _tabFhe) RefrescarPestaña_Fhe();
+            else if (_tabs.SelectedTab == _tabIrreg) RefrescarPestaña_Irregularidades();
+            else if (_tabs.SelectedTab == _tabAjuste) RefrescarPestaña_Ajuste();
         }
         catch (Exception ex)
         {
-            _codigoSalida = 1;
-            return $"(no se pudo leer el nombre: {ex.Message})";
+            SetStatus(ex.Message, esError: true);
         }
+    }
+
+    private void SetStatus(string texto, bool esError = false)
+    {
+        _lblStatus.Text = texto;
+        _lblStatus.ForeColor = esError ? Color.Firebrick : SystemColors.ControlText;
     }
 
     private void FormPrincipal_FormClosed(object? sender, FormClosedEventArgs e)
     {
-        // OBLIGATORIO: avisar a ETABS que terminamos. Si no se llama, ETABS se cuelga.
-        try
-        {
-            _callback.Finish(_codigoSalida);
-        }
-        catch
-        {
-            // Last-resort: no podemos hacer más desde aquí.
-        }
+        try { _estado.Sesion.Dispose(); } catch { /* best-effort */ }
+        try { _callback.Finish(0); } catch { /* best-effort */ }
     }
 }
