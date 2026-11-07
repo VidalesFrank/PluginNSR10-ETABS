@@ -5,4 +5,8 @@
     <RootNamespace>NSR10.Core</RootNamespace>
   </PropertyGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Data\municipios_nsr10.csv" />
+  </ItemGroup>
+
 </Project>
