@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.Linq;
@@ -12,6 +13,8 @@ public sealed partial class FormPrincipal
 {
     private ComboBox _cbMunicipio = null!;
     private Label _lblAaAv = null!, _lblFaFv = null!;
+    private readonly Dictionary<string, Municipio> _indiceMunicipios =
+        new(StringComparer.OrdinalIgnoreCase);
     private ComboBox _cbSuelo = null!;
     private ComboBox _cbGrupo = null!;
     private ComboBox _cbSistema = null!;
@@ -38,17 +41,22 @@ public sealed partial class FormPrincipal
         _cbMunicipio = new ComboBox
         {
             Dock = DockStyle.Left,
-            Width = 420,
+            Width = 520,
             DropDownStyle = ComboBoxStyle.DropDown,
             AutoCompleteMode = AutoCompleteMode.SuggestAppend,
             AutoCompleteSource = AutoCompleteSource.ListItems,
         };
         _cbMunicipio.SelectedIndexChanged += (_, _) => MunicipioCambio();
+        _cbMunicipio.Leave += (_, _) => MunicipioCambio();
         tbl.Controls.Add(_cbMunicipio, 1, fila++);
 
-        tbl.Controls.Add(Etiqueta("Aa / Av / Zona", "A.2.3-2"), 0, fila);
-        _lblAaAv = new Label { Dock = DockStyle.Left, Width = 420, AutoSize = false,
-                               TextAlign = ContentAlignment.MiddleLeft };
+        tbl.Controls.Add(Etiqueta("Resumen del sitio", "A.2.3-2"), 0, fila);
+        _lblAaAv = new Label
+        {
+            Dock = DockStyle.Left, Width = 520, AutoSize = false,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+        };
         tbl.Controls.Add(_lblAaAv, 1, fila++);
 
         tbl.Controls.Add(Etiqueta("Perfil de suelo", "A.2.4"), 0, fila);
@@ -114,27 +122,43 @@ public sealed partial class FormPrincipal
     {
         _cbMunicipio.BeginUpdate();
         _cbMunicipio.Items.Clear();
+        _indiceMunicipios.Clear();
+        // El nombre va primero para que el autocomplete por "escritura" funcione:
+        // el usuario teclea las primeras letras del municipio y aparece la sugerencia.
         foreach (var m in Municipios.Catalogo
             .OrderBy(x => x.Nombre, StringComparer.CurrentCultureIgnoreCase))
-            _cbMunicipio.Items.Add($"{m.CodigoDane}  {m.Nombre}");
+        {
+            var texto = FormatoMunicipio(m);
+            _cbMunicipio.Items.Add(texto);
+            _indiceMunicipios[texto] = m;
+        }
         _cbMunicipio.EndUpdate();
 
         _cbPisoBase.BeginUpdate();
         _cbPisoBase.Items.Clear();
         foreach (var p in _estado.Pisos) _cbPisoBase.Items.Add(p.Nombre);
+        // Por defecto preseleccionamos el primero (Base si existe, es el más bajo).
         if (_cbPisoBase.Items.Count > 0) _cbPisoBase.SelectedIndex = 0;
         _cbPisoBase.EndUpdate();
 
         _nudHn.Value = (decimal)Math.Max(0.1, _estado.HnMetros);
     }
 
+    private static string FormatoMunicipio(Municipio m) =>
+        $"{m.Nombre} — DANE {m.CodigoDane} — Aa={m.Aa:F3}, Av={m.Av:F3} ({m.Zona})";
+
     private void MunicipioCambio()
     {
-        if (_cbMunicipio.SelectedItem is not string s) return;
-        var codigo = int.Parse(s.Split(' ')[0], CultureInfo.InvariantCulture);
-        var m = Municipios.PorCodigoDane(codigo);
+        Municipio? m = null;
+        if (_cbMunicipio.SelectedItem is string s && _indiceMunicipios.TryGetValue(s, out var byItem))
+            m = byItem;
+        else if (!string.IsNullOrWhiteSpace(_cbMunicipio.Text) &&
+                 _indiceMunicipios.TryGetValue(_cbMunicipio.Text, out var byText))
+            m = byText;
+
+        if (m is null) return;
         _estado.Municipio = m;
-        _lblAaAv.Text = $"Aa = {m.Aa}   Av = {m.Av}   Zona: {m.Zona}";
+        _lblAaAv.Text = $"DANE {m.CodigoDane} · {m.Nombre} · Aa = {m.Aa:F3} · Av = {m.Av:F3} · Zona: {m.Zona}";
         CalcularFaFv();
     }
 

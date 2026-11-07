@@ -18,6 +18,7 @@ public sealed class EstadoPlugin
 
     public IReadOnlyList<Piso> Pisos { get; set; } = Array.Empty<Piso>();
     public IReadOnlyList<CasoCarga> CasosDetectados { get; set; } = Array.Empty<CasoCarga>();
+    public IReadOnlyList<string> Combinaciones { get; set; } = Array.Empty<string>();
 
     // Sitio
     public Municipio? Municipio { get; set; }
@@ -38,6 +39,13 @@ public sealed class EstadoPlugin
     public double TModalY { get; set; }
     public double MasaKg { get; set; }
     public OpcionTParaCyK OpcionT { get; set; } = OpcionTParaCyK.TDef;
+
+    // Fuente de masa (null = agregar automáticamente desde Mass Summary; si no, caso o combo).
+    public string? FuenteMasaNombre { get; set; }
+    public bool FuenteMasaEsCombo { get; set; }
+
+    // Detalles por irregularidad para el panel drill-down (Fase 5 — mejora UX).
+    public Dictionary<CodigoIrregularidad, DeteccionAutomatica> DeteccionesAuto { get; } = new();
 
     // Resultados calculados
     public ResultadoEspectro? Espectro { get; set; }

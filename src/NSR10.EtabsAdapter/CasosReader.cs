@@ -67,6 +67,16 @@ public sealed class CasosReader
         return casos;
     }
 
+    /// <summary>Lista todas las combinaciones de respuesta definidas en el modelo.
+    /// Las combinaciones no tienen "tipo de caso"; se identifican por nombre.</summary>
+    public IReadOnlyList<string> ListarCombinaciones()
+    {
+        int num = 0; string[] nombres = Array.Empty<string>();
+        Check.Ok(_sesion.Modelo.RespCombo.GetNameList(ref num, ref nombres),
+            "RespCombo.GetNameList");
+        return nombres.ToList();
+    }
+
     /// <summary>Lista los patrones de carga tipo Quake (sísmicos estáticos).</summary>
     public IReadOnlyList<PatronSismico> ListarPatronesSismicos()
     {

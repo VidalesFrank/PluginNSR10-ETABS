@@ -115,4 +115,45 @@ public sealed class AnalisisReader
         Check.Ok(_sesion.Modelo.Results.Setup.SetCaseSelectedForOutput(caso, true),
             $"Setup.SetCaseSelectedForOutput({caso})");
     }
+
+    /// <summary>Masa sísmica M en kg obtenida a partir de la reacción vertical FZ de un caso
+    /// de carga o una combinación: M = |FZ| / g.
+    /// Útil cuando el usuario definió una combinación tipo "D + 0.25·L" que representa el
+    /// peso sísmico del edificio (Ws); dividida por g da la masa en kg para A.4.3.</summary>
+    public double GetMasaKgDesdeCasoOCombo(string nombre, bool esCombo)
+    {
+        if (!HayResultados())
+            throw new InvalidOperationException("Modelo sin resultados; corre el análisis en ETABS.");
+
+        Check.Ok(_sesion.Modelo.Results.Setup.DeselectAllCasesAndCombosForOutput(),
+            "Setup.DeselectAllCasesAndCombosForOutput");
+        if (esCombo)
+            Check.Ok(_sesion.Modelo.Results.Setup.SetComboSelectedForOutput(nombre, true),
+                $"Setup.SetComboSelectedForOutput({nombre})");
+        else
+            Check.Ok(_sesion.Modelo.Results.Setup.SetCaseSelectedForOutput(nombre, true),
+                $"Setup.SetCaseSelectedForOutput({nombre})");
+
+        int num = 0;
+        string[] casos = Array.Empty<string>();
+        string[] stepType = Array.Empty<string>();
+        double[] fx = Array.Empty<double>(), fy = Array.Empty<double>(), fz = Array.Empty<double>();
+        double[] mx = Array.Empty<double>(), my = Array.Empty<double>(), mz = Array.Empty<double>();
+        double[] stepNum = Array.Empty<double>();
+        double gx = 0, gy = 0, gz = 0;
+
+        Check.Ok(_sesion.Modelo.Results.BaseReact(
+            ref num, ref casos, ref stepType, ref stepNum,
+            ref fx, ref fy, ref fz, ref mx, ref my, ref mz,
+            ref gx, ref gy, ref gz),
+            $"Results.BaseReact({nombre})");
+
+        if (num == 0)
+            throw new InvalidOperationException(
+                $"No hay reacción base para '{nombre}'. ¿Está analizado / seleccionado para output?");
+
+        double maxFzKn = fz.Select(Math.Abs).Max();
+        // FZ en kN → N (·1000) → kg (/g).
+        return maxFzKn * 1000.0 / NSR10.Core.Fhe.GravedadMs2;
+    }
 }
