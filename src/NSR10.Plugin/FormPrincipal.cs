@@ -28,13 +28,25 @@ public sealed class FormPrincipal : Form
     private void ConstruirInterfaz()
     {
         Text = "NSR-10 ETABS — Fase 0";
-        StartPosition = FormStartPosition.CenterParent;
+        // CenterParent no funciona sin Owner; con CenterScreen siempre queda visible.
+        StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
+        ShowInTaskbar = true;
         ClientSize = new Size(520, 180);
         Padding = new Padding(16);
         Font = new Font("Segoe UI", 9f);
+
+        // Sin esto, el formulario puede quedar detrás de la ventana de ETABS.
+        // TopMost temporal → en Shown se apaga para que no incomode encima de otros.
+        TopMost = true;
+        Shown += (_, _) =>
+        {
+            TopMost = false;
+            Activate();
+            BringToFront();
+        };
 
         var lblTitulo = new Label
         {
