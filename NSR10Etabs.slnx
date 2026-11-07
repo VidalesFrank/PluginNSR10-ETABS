@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/NSR10.Core/NSR10.Core.csproj" />
+    <Project Path="src/NSR10.EtabsAdapter/NSR10.EtabsAdapter.csproj" />
+    <Project Path="src/NSR10.Plugin/NSR10.Plugin.csproj" />
+    <Project Path="src/NSR10.Reporte/NSR10.Reporte.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/NSR10.Core.Tests/NSR10.Core.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/DevHarness/DevHarness.csproj" />
+  </Folder>
+</Solution>

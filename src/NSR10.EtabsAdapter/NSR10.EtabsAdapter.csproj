@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <RootNamespace>NSR10.EtabsAdapter</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="ETABSv1">
+      <HintPath>$(EtabsInstallDir)\ETABSv1.dll</HintPath>
+      <Private>false</Private>
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NSR10.Core\NSR10.Core.csproj" />
+  </ItemGroup>
+
+</Project>

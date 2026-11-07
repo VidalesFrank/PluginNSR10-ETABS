@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <RootNamespace>NSR10.Plugin</RootNamespace>
+    <AssemblyName>NSR10.Plugin</AssemblyName>
+    <!-- ETABS carga el plugin con nombre de ensamblado = nombre de archivo. -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="ETABSv1">
+      <HintPath>$(EtabsInstallDir)\ETABSv1.dll</HintPath>
+      <Private>false</Private>
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NSR10.Core\NSR10.Core.csproj" />
+    <ProjectReference Include="..\NSR10.EtabsAdapter\NSR10.EtabsAdapter.csproj" />
+    <ProjectReference Include="..\NSR10.Reporte\NSR10.Reporte.csproj" />
+  </ItemGroup>
+
+</Project>
