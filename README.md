@@ -7,13 +7,29 @@ y el resumen operativo para Claude Code está en [`CLAUDE.md`](CLAUDE.md).
 
 ## Estado actual
 
-**Fase 0** — Esqueleto de la solución y plugin "Hola":
+**Fases 0, 1 y 2 completas.**
 
-- Carga en ETABS vía *Tools → Add/Show Plug-Ins*.
-- Al abrirse muestra un formulario no modal con el nombre del modelo actual.
-- Al cerrar el formulario llama a `cPluginCallback.Finish(0)` para liberar a ETABS.
+- **Fase 0:** plugin "Hola" registrable en ETABS (Tools → Add/Show Plug-Ins)
+  que muestra el modelo y cierra limpio.
+- **Fase 1:** `NSR10.Core` con toda la lógica NSR-10 (A.2.6, A.4.2, A.4.3,
+  A.3.3, A.5.4.5), 46 tests golden verdes.
+- **Fase 2:** `NSR10.EtabsAdapter` lectura + `DevHarness`. El Adapter lee
+  pisos, casos (modal/RS/Quake), modos y participaciones, reacción base RS
+  y las tablas que necesitan irregularidades (Max Over Avg Drifts, Story
+  Stiffness, Mass Summary by Story). No escribe nada aún.
 
-Aún no hay cálculo NSR-10. Eso entra en la Fase 1.
+Próximo: Fase 3 (ajuste con escritura en el modelo — requiere visto bueno).
+
+## Cómo usar el DevHarness (Fase 2)
+
+El `DevHarness.exe` se adjunta a una instancia de ETABS abierta y vuelca
+todo lo que lee el Adapter. Sirve para validar contra tu modelo real sin
+tener que recargar el plugin.
+
+```powershell
+# Con ETABS v23 abierto y un modelo cargado (idealmente analizado):
+dotnet run --project tools/DevHarness -c Release
+```
 
 ## Requisitos
 
