@@ -15,8 +15,12 @@ namespace NSR10.Core;
 /// 2A donde Mass Summary reporta el piso base con solo el peso propio de arranque de
 /// columnas/muros y el primer piso aéreo queda > 1.5× esa masa.
 ///
-/// Las irregularidades manuales y semiautomáticas (2P, 3P, 4P, 5P, 3A, 4A, 5aA, 5bA,
-/// AusenciaRedundancia) no se detectan aquí: el usuario las marca en el checklist.</summary>
+/// También detecta <b>ausencia de redundancia</b> (A.3.3.8) a partir del cortante tomado por
+/// cada elemento vertical en el nivel de corte: si algún elemento concentra más del 35 % del
+/// cortante basal en alguna dirección, se marca la irregularidad y φr pasa a 0.75.
+///
+/// Las irregularidades manuales y semiautomáticas (2P, 3P, 4P, 5P, 3A, 4A, 5aA, 5bA) no se
+/// detectan aquí: el usuario las marca en el checklist.</summary>
 public static class DetectorAutomatico
 {
     /// <summary>Torsional (1aP) y torsional extrema (1bP). Se evalúa cada piso y dirección.
@@ -142,6 +146,57 @@ public static class DetectorAutomatico
             }
         }
         return Armar(CodigoIrregularidad.Irreg_2A, detalles);
+    }
+
+    /// <summary>Ausencia de redundancia NSR-10 A.3.3.8: se marca si algún elemento vertical
+    /// (columna o pier de muro) toma más del <paramref name="umbralFraccion"/> (por defecto
+    /// 0.35 = 35 %) del cortante basal en alguna dirección. Devuelve <c>null</c> si ningún
+    /// elemento supera el umbral.
+    ///
+    /// Criterio pragmático (binario φr ∈ {1.0, 0.75}): el intermedio φr = 0.85 de A.3.3.8
+    /// requiere identificar "líneas resistentes" (agrupar columnas colineales) y se omite
+    /// por ahora — a solicitud explícita del usuario. La aproximación "ningún elemento toma
+    /// más del 35 %" es conservadora y captura el espíritu de la norma: estructuras donde
+    /// un muro o pórtico individual concentra demasiado cortante son no-redundantes.</summary>
+    /// <param name="cortantes">Cortantes por elemento vertical en el nivel de corte, para
+    /// uno o varios casos sísmicos. El Adapter decide qué nivel (base o inmediato sobre
+    /// base) y cómo agregar cuando hay sismos en ambas direcciones.</param>
+    /// <param name="umbralFraccion">Fracción del cortante basal que no puede excederse (0.35).</param>
+    public static DeteccionAutomatica? DetectarAusenciaRedundancia(
+        IReadOnlyList<CortanteElementoInput> cortantes,
+        double umbralFraccion = 0.35)
+    {
+        if (cortantes.Count == 0) return null;
+        if (umbralFraccion <= 0 || umbralFraccion >= 1)
+            throw new ArgumentOutOfRangeException(nameof(umbralFraccion));
+
+        var detalles = new List<DetalleDeteccion>();
+
+        foreach (var dir in cortantes.Select(c => c.Direccion).Distinct())
+        {
+            var enDir = cortantes.Where(c =>
+                string.Equals(c.Direccion, dir, StringComparison.OrdinalIgnoreCase)).ToList();
+
+            double total = enDir.Sum(c => Math.Abs(c.Cortante));
+            if (total <= 0) continue;
+
+            foreach (var c in enDir)
+            {
+                double fraccion = Math.Abs(c.Cortante) / total;
+                if (fraccion > umbralFraccion)
+                {
+                    double pct = fraccion * 100.0;
+                    double umbralPct = umbralFraccion * 100.0;
+                    detalles.Add(new DetalleDeteccion(
+                        Piso: c.ElementoId,          // reutilizamos "Piso" como id del elemento
+                        Direccion: dir,
+                        Valor: fraccion,
+                        Criterio: $"{c.TipoElemento} '{c.ElementoId}' toma {pct.ToString("F1", CultureInfo.InvariantCulture)} % del V basal en {dir} (> {umbralPct.ToString("F0", CultureInfo.InvariantCulture)} %)"));
+                }
+            }
+        }
+
+        return Armar(CodigoIrregularidad.AusenciaRedundancia, detalles);
     }
 
     /// <summary>Elimina los pisos en o por debajo de <paramref name="pisoBase"/> (si se indica

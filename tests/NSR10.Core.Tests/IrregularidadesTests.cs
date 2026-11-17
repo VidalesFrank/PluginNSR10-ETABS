@@ -47,7 +47,9 @@ public class IrregularidadesTests
         Assert.Equal(1.0, r.PhiP);
         Assert.Equal(1.0, r.PhiA);
         Assert.Equal(0.75 * 6.0, r.R, 6);
-        Assert.False(r.EsIrregular); // redundancia no vuelve "irregular" según A.5.4.5
+        // Ausencia de redundancia (A.3.3.8) es una irregularidad por sí sola: baja φr
+        // y obliga al ajuste dinámico al 90 % según A.5.4.5.
+        Assert.True(r.EsIrregular);
     }
 
     [Fact]

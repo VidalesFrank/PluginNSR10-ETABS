@@ -15,6 +15,17 @@ public sealed class EstadoPlugin
     public AnalisisReader Analisis { get; }
     public TablasIrregularidadReader Tablas { get; }
     public AjusteWriter Ajuste { get; }
+    public ElementosVerticalesReader Verticales { get; }
+    public DesplazamientosJointReader Derivas { get; }
+    public CortantesElementosVerticalesReader CortantesElem { get; }
+
+    // Cache de joints verticales del modelo (nombre → datos). Se puebla la primera vez
+    // que lo pide una pestaña y se refresca cuando el usuario fuerza recarga.
+    public Dictionary<string, JointVertical> JointsVerticales { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    // Preferencia de UI: cuando está activo, el chequeo torsional 1aP/1bP usa la ruta
+    // detallada por joints de elementos verticales (ignorando la tabla agregada de ETABS).
+    public bool UsarChequeoTorsionalDetallado { get; set; }
 
     public IReadOnlyList<Piso> Pisos { get; set; } = Array.Empty<Piso>();
     public IReadOnlyList<CasoCarga> CasosDetectados { get; set; } = Array.Empty<CasoCarga>();
@@ -65,6 +76,9 @@ public sealed class EstadoPlugin
         Analisis = new AnalisisReader(sesion);
         Tablas = new TablasIrregularidadReader(sesion);
         Ajuste = new AjusteWriter(sesion, Analisis, Casos);
+        Verticales = new ElementosVerticalesReader(sesion);
+        Derivas = new DesplazamientosJointReader(sesion);
+        CortantesElem = new CortantesElementosVerticalesReader(sesion);
     }
 
     public DatosSitio? ConstruirSitio()

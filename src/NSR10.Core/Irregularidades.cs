@@ -35,8 +35,8 @@ public static class Irregularidades
             "Piso débil: resistencia < 0.80 · piso superior."),
         new(CodigoIrregularidad.Irreg_5bA, TipoIrregularidad.Altura,   0.8, ModoDeteccion.Manual,
             "Piso débil extremo: resistencia < 0.65 · piso superior."),
-        new(CodigoIrregularidad.AusenciaRedundancia, TipoIrregularidad.Redundancia, 0.75, ModoDeteccion.Manual,
-            "Ausencia de redundancia."),
+        new(CodigoIrregularidad.AusenciaRedundancia, TipoIrregularidad.Redundancia, 0.75, ModoDeteccion.Auto,
+            "Ausencia de redundancia (A.3.3.8): algún elemento vertical toma > 35 % del V basal."),
     };
 
     private static readonly Dictionary<CodigoIrregularidad, DefinicionIrregularidad> _porCodigo =
@@ -49,7 +49,12 @@ public static class Irregularidades
 
     /// <summary>Calcula φp, φa, φr y R a partir de las irregularidades presentes.
     /// φp = min de los φ de planta presentes (1.0 si ninguna). φa idem altura.
-    /// φr = 0.75 si hay AusenciaRedundancia, 1.0 si no. R = φa·φp·φr·R0.</summary>
+    /// φr = 0.75 si hay AusenciaRedundancia, 1.0 si no. R = φa·φp·φr·R0.
+    /// <br/>
+    /// Una estructura se considera <b>irregular</b> (para la clasificación A.5.4.5 del ajuste
+    /// dinámico al 90 % vs. 80 %) si <i>cualquiera</i> de los tres coeficientes cae por debajo
+    /// de 1.0 — incluyendo φr. La ausencia de redundancia es una irregularidad por sí sola
+    /// según A.3.3.8.</summary>
     public static ResultadoIrregularidades Calcular(
         IEnumerable<EvaluacionIrregularidad> evaluaciones,
         double R0)
@@ -65,7 +70,7 @@ public static class Irregularidades
         double phiR = sinRedundancia ? 0.75 : 1.0;
 
         double R = phiA * phiP * phiR * R0;
-        bool esIrregular = phiP < 1.0 || phiA < 1.0;
+        bool esIrregular = phiP < 1.0 || phiA < 1.0 || phiR < 1.0;
 
         return new ResultadoIrregularidades(phiP, phiA, phiR, R0, R, esIrregular, lista);
     }

@@ -19,8 +19,15 @@ public sealed partial class FormPrincipal
     private Label _lblIrregAviso = null!;
     private ComboBox _cbCasoIrreg = null!;
     private Button _btnRecalcularIrreg = null!;
+    private CheckBox _chkTorsionalDetallado = null!;
+    private Label _lblTorsionalComparativa = null!;
     private GraficoPerfil _graficoPerfilIrreg = null!;
     private bool _refrescandoIrreg;
+
+    // Última corrida del chequeo torsional detallado, por (piso, dirección) → razón.
+    // Se usa para mostrar la comparativa ETABS vs. detallado en el footer.
+    private readonly Dictionary<(string Piso, string Dir), (double RazonEtabs, double RazonDetallado, IReadOnlyList<JointDespl> Joints)>
+        _ultimoTorsionalComparativo = new();
 
     private void ConstruirPestañaIrregularidades()
     {
@@ -37,13 +44,29 @@ public sealed partial class FormPrincipal
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 80));
 
         root.Controls.Add(new Label { Text = "Caso para detección auto", AutoSize = false, TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
-        _cbCasoIrreg = new ComboBox { Dock = DockStyle.Left, Width = 320, DropDownStyle = ComboBoxStyle.DropDownList };
+        var panelCaso = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
+        _cbCasoIrreg = new ComboBox { Width = 320, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 6, 12, 0) };
         _cbCasoIrreg.SelectedIndexChanged += (_, _) =>
         {
             if (_refrescandoIrreg) return;
             RefrescarPestaña_Irregularidades();
         };
-        root.Controls.Add(_cbCasoIrreg, 1, 0);
+        _chkTorsionalDetallado = new CheckBox
+        {
+            Text = "Chequeo torsional por joints de columnas/muros (ignora voladizos)",
+            AutoSize = true,
+            Margin = new Padding(0, 9, 0, 0),
+            Checked = _estado.UsarChequeoTorsionalDetallado,
+        };
+        _chkTorsionalDetallado.CheckedChanged += (_, _) =>
+        {
+            if (_refrescandoIrreg) return;
+            _estado.UsarChequeoTorsionalDetallado = _chkTorsionalDetallado.Checked;
+            RefrescarPestaña_Irregularidades();
+        };
+        panelCaso.Controls.Add(_cbCasoIrreg);
+        panelCaso.Controls.Add(_chkTorsionalDetallado);
+        root.Controls.Add(panelCaso, 1, 0);
 
         _lblIrregAviso = new Label
         {
@@ -139,6 +162,15 @@ public sealed partial class FormPrincipal
             Font = new Font("Segoe UI", 9f, FontStyle.Bold),
         };
         footer.Controls.Add(_lblIrregRes);
+
+        _lblTorsionalComparativa = new Label
+        {
+            AutoSize = true, Margin = new Padding(20, 6, 0, 0),
+            Font = new Font("Segoe UI", 8.5f, FontStyle.Italic),
+            ForeColor = Color.DimGray,
+        };
+        footer.Controls.Add(_lblTorsionalComparativa);
+
         root.SetColumnSpan(footer, 2);
         root.Controls.Add(footer, 0, 3);
 
@@ -213,21 +245,72 @@ public sealed partial class FormPrincipal
             AnexarAviso($"Nivel base '{pisoBaseExcluir}' excluido de los chequeos 1aP/1bP, 1aA/1bA y 2A (A.4.2).");
 
         // Torsión (1aP / 1bP) — requiere análisis y caso seleccionado.
+        _ultimoTorsionalComparativo.Clear();
+        _lblTorsionalComparativa.Text = "";
         if (hayAnalisis && !string.IsNullOrEmpty(casoFiltro))
         {
+            IEnumerable<DriftInput> driftsParaDetector;
+            Dictionary<(string, string), double> razonesEtabs = new();
             try
             {
                 var driftFilas = _estado.Tablas.GetMaxOverAvgDrifts(casoFiltro)
-                    .Where(d => string.Equals(d.Caso, casoFiltro, StringComparison.OrdinalIgnoreCase));
-                var (r1aP, r1bP) = DetectorAutomatico.DetectarTorsionales(
-                    AdaptadorIrregularidades.ADriftInputs(driftFilas), pisoBaseExcluir);
-                if (r1aP is not null) _estado.DeteccionesAuto[CodigoIrregularidad.Irreg_1aP] = r1aP;
-                if (r1bP is not null) _estado.DeteccionesAuto[CodigoIrregularidad.Irreg_1bP] = r1bP;
+                    .Where(d => string.Equals(d.Caso, casoFiltro, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                foreach (var f in driftFilas) razonesEtabs[(f.Piso, NormalizarDirCorto(f.Direccion))] = f.Razon;
+                driftsParaDetector = AdaptadorIrregularidades.ADriftInputs(driftFilas);
             }
             catch (Exception ex)
             {
                 AnexarAviso($"No se pudo leer 'Story Max Over Avg Drifts' ({ex.Message}).");
+                driftsParaDetector = Array.Empty<DriftInput>();
             }
+
+            // Ruta alterna: chequeo detallado por joints de elementos verticales.
+            if (_estado.UsarChequeoTorsionalDetallado)
+            {
+                var dirSismo = DireccionDelCaso(casoFiltro);
+                if (dirSismo is null)
+                {
+                    AnexarAviso("Chequeo detallado activo pero el caso seleccionado no coincide con " +
+                                "CasoRsX/CasoRsY ni un Quake X/Y. Vuelve a casos y asigna direcciones. " +
+                                "Mientras tanto se usa la tabla de ETABS.");
+                }
+                else
+                {
+                    try
+                    {
+                        var razonesDetallado = CalcularRazonTorsionalDetallada(casoFiltro, dirSismo);
+                        if (razonesDetallado.Count > 0)
+                        {
+                            // Cachear comparativa (piso, dir) → (ETABS, detallado, joints).
+                            foreach (var r in razonesDetallado)
+                            {
+                                razonesEtabs.TryGetValue((r.Piso, r.Direccion), out var vEtabs);
+                                _ultimoTorsionalComparativo[(r.Piso, r.Direccion)] = (vEtabs, r.RazonMaxSobrePromedio, r.JointsUsados);
+                            }
+                            driftsParaDetector = ChequeoTorsionalDetallado.ADriftInputs(razonesDetallado);
+                            double peorEtabs = razonesEtabs.Values.DefaultIfEmpty(1).Max();
+                            double peorDet = razonesDetallado.Max(r => r.RazonMaxSobrePromedio);
+                            _lblTorsionalComparativa.Text =
+                                $"Comparativa torsional (peor piso): ETABS {peorEtabs:F3}  →  detallado {peorDet:F3} " +
+                                $"(dir {dirSismo}, {razonesDetallado[0].JointsUsados.Count} joints).";
+                        }
+                        else
+                        {
+                            AnexarAviso("Chequeo detallado activo pero no hay joints verticales con derivas " +
+                                        "para el caso. Se usa la tabla de ETABS.");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        AnexarAviso($"Chequeo detallado falló ({ex.Message}). Se usa la tabla de ETABS.");
+                    }
+                }
+            }
+
+            var (r1aP, r1bP) = DetectorAutomatico.DetectarTorsionales(driftsParaDetector, pisoBaseExcluir);
+            if (r1aP is not null) _estado.DeteccionesAuto[CodigoIrregularidad.Irreg_1aP] = r1aP;
+            if (r1bP is not null) _estado.DeteccionesAuto[CodigoIrregularidad.Irreg_1bP] = r1bP;
         }
 
         // Piso flexible (1aA / 1bA) — requiere análisis y caso seleccionado.
@@ -247,6 +330,37 @@ public sealed partial class FormPrincipal
             {
                 AnexarAviso($"No se pudo leer 'Story Stiffness' ({ex.Message}).");
             }
+        }
+
+        // Ausencia de redundancia (A.3.3.8) — requiere análisis y casos X/Y asignados.
+        // Lee cortantes por columna y por pier en el primer piso aéreo (sobre el nivel base):
+        // si algún elemento concentra > 35 % del cortante basal, la estructura es no redundante.
+        if (hayAnalisis && !string.IsNullOrEmpty(_estado.CasoRsX) && !string.IsNullOrEmpty(_estado.CasoRsY))
+        {
+            try
+            {
+                var storyCorte = DeterminarStoryCorte();
+                if (storyCorte is not null)
+                {
+                    var cortantes = _estado.CortantesElem.LeerCortantes(storyCorte,
+                        _estado.CasoRsX!, _estado.CasoRsY!);
+                    var rRed = DetectorAutomatico.DetectarAusenciaRedundancia(cortantes);
+                    if (rRed is not null)
+                        _estado.DeteccionesAuto[CodigoIrregularidad.AusenciaRedundancia] = rRed;
+                }
+                else
+                {
+                    AnexarAviso("Redundancia (A.3.3.8): no hay un piso sobre el nivel base para evaluar el corte.");
+                }
+            }
+            catch (Exception ex)
+            {
+                AnexarAviso($"Redundancia (A.3.3.8): no se pudo evaluar automáticamente ({ex.Message}).");
+            }
+        }
+        else if (hayAnalisis)
+        {
+            AnexarAviso("Redundancia (A.3.3.8): asigna CasoRsX y CasoRsY en la pestaña Casos para la detección automática.");
         }
 
         // Masa (2A) — no necesita análisis, pero sí Mass Summary by Story.
@@ -300,6 +414,67 @@ public sealed partial class FormPrincipal
         else _lblIrregAviso.Text += "  •  " + texto;
     }
 
+    /// <summary>Normaliza "U1"/"X"/"Ux" → "X"; "U2"/"Y"/"Uy" → "Y"; otros → lo que venga.</summary>
+    private static string NormalizarDirCorto(string d)
+    {
+        var t = (d ?? "").Trim();
+        if (t.StartsWith("X", StringComparison.OrdinalIgnoreCase) || t.StartsWith("U1", StringComparison.OrdinalIgnoreCase)) return "X";
+        if (t.StartsWith("Y", StringComparison.OrdinalIgnoreCase) || t.StartsWith("U2", StringComparison.OrdinalIgnoreCase)) return "Y";
+        return t;
+    }
+
+    /// <summary>Resuelve si un caso corresponde al sismo en X o en Y, comparando con las
+    /// asignaciones del usuario en la pestaña Casos. Devuelve null si no es posible.</summary>
+    private string? DireccionDelCaso(string caso)
+    {
+        if (string.Equals(caso, _estado.CasoRsX, StringComparison.OrdinalIgnoreCase)) return "X";
+        if (string.Equals(caso, _estado.CasoRsY, StringComparison.OrdinalIgnoreCase)) return "Y";
+        // Fallback: si el nombre del caso trae "X"/"Y" o "U1"/"U2" explícitos.
+        var up = caso.ToUpperInvariant();
+        if (up.EndsWith("X") || up.Contains("U1")) return "X";
+        if (up.EndsWith("Y") || up.Contains("U2")) return "Y";
+        return null;
+    }
+
+    /// <summary>Carga (o reutiliza) el inventario de joints verticales del modelo, con sus
+    /// coordenadas y piso asignado por elevación.</summary>
+    private IReadOnlyDictionary<string, NSR10.EtabsAdapter.Modelos.JointVertical> GetJointsVerticalesCache()
+    {
+        if (_estado.JointsVerticales.Count > 0) return _estado.JointsVerticales;
+
+        var crudos = _estado.Verticales.ListarJointsVerticales();
+        var conPiso = _estado.Verticales.AsignarPisos(crudos, _estado.Pisos);
+        _estado.JointsVerticales.Clear();
+        foreach (var j in conPiso) _estado.JointsVerticales[j.Name] = j;
+        return _estado.JointsVerticales;
+    }
+
+    /// <summary>Calcula la razón δmax/δprom por piso para el caso y dirección dados,
+    /// usando solo los joints de arranque de columnas/muros (no la tabla agregada de ETABS).</summary>
+    private IReadOnlyList<NSR10.Core.Modelos.RazonTorsionalDetallada>
+        CalcularRazonTorsionalDetallada(string caso, string dirSismo)
+    {
+        var jointsMap = GetJointsVerticalesCache();
+        if (jointsMap.Count == 0) return Array.Empty<NSR10.Core.Modelos.RazonTorsionalDetallada>();
+        var derivas = _estado.Derivas.LeerDerivasPorJoint(caso, dirSismo, jointsMap);
+        return ChequeoTorsionalDetallado.CalcularRazones(derivas);
+    }
+
+    /// <summary>Devuelve el nombre del piso inmediatamente sobre el nivel base — el nivel
+    /// natural para el "corte" donde se evalúa redundancia. Si no hay piso base registrado,
+    /// toma el piso más bajo con elevación &gt; 0.</summary>
+    private string? DeterminarStoryCorte()
+    {
+        if (_estado.Pisos.Count == 0) return null;
+        var asc = _estado.Pisos.OrderBy(p => p.Elevacion).ToList();
+        if (!string.IsNullOrEmpty(_estado.PisoBase))
+        {
+            int idx = asc.FindIndex(p => string.Equals(p.Nombre, _estado.PisoBase, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0 && idx + 1 < asc.Count) return asc[idx + 1].Nombre;
+        }
+        return asc.FirstOrDefault(p => p.Elevacion > 0)?.Nombre;
+    }
+
     private void PoblarFilasCatalogo()
     {
         _ordenCatalogo = Irregularidades.Catalogo;
@@ -315,6 +490,8 @@ public sealed partial class FormPrincipal
     {
         _dgvDetalle.Rows.Clear();
         _graficoPerfilIrreg.Configurar(Array.Empty<GraficoPerfil.FilaPerfil>(), null, "Valor");
+        _dgvDetalle.Columns[0].HeaderText = "Piso";  // reset tras la fila especial de redundancia
+        _dgvDetalle.Columns[2].HeaderText = "Valor";
         if (_dgvIrreg.CurrentRow?.Tag is not CodigoIrregularidad codigo)
         {
             _lblDetalleTitulo.Text = "Selecciona una irregularidad para ver el detalle piso a piso.";
@@ -326,18 +503,42 @@ public sealed partial class FormPrincipal
             _lblDetalleTitulo.Text =
                 $"Análisis automático de {codigo.ToString().Replace("Irreg_", "")} ({def.Descripcion}) · " +
                 $"{deteccion.Detalles.Count} ocurrencia(s)";
-            foreach (var d in deteccion.Detalles)
-                _dgvDetalle.Rows.Add(d.Piso, d.Direccion, d.Valor.ToString("F3"), d.Criterio);
+            // Para redundancia, los detalles son elementos verticales con su fracción de V basal.
+            if (codigo == CodigoIrregularidad.AusenciaRedundancia)
+            {
+                _dgvDetalle.Columns[0].HeaderText = "Elemento";
+                _dgvDetalle.Columns[2].HeaderText = "% V basal";
+                foreach (var d in deteccion.Detalles)
+                    _dgvDetalle.Rows.Add(d.Piso, d.Direccion, (d.Valor * 100).ToString("F1") + " %", d.Criterio);
+            }
+            else
+            {
+                foreach (var d in deteccion.Detalles)
+                    _dgvDetalle.Rows.Add(d.Piso, d.Direccion, d.Valor.ToString("F3"), d.Criterio);
+            }
 
-            // Perfil visual: valores por piso de los detalles disponibles.
+            // Perfil visual: valores por piso (o por elemento, para redundancia).
             var pisoOrden = _estado.Pisos.Select((p, i) => (p.Nombre, i))
                 .ToDictionary(x => x.Nombre, x => x.i, StringComparer.OrdinalIgnoreCase);
             int Clave(string p) => pisoOrden.TryGetValue(p, out var i) ? i : int.MaxValue;
-            var filas = deteccion.Detalles
-                .GroupBy(d => d.Piso)
-                .Select(g => new GraficoPerfil.FilaPerfil(g.Key, g.Max(x => x.Valor), Resaltada: true))
-                .OrderBy(f => Clave(f.Piso))
-                .ToList();
+            List<GraficoPerfil.FilaPerfil> filas;
+            if (codigo == CodigoIrregularidad.AusenciaRedundancia)
+            {
+                // Una barra por elemento (ordenado por fracción desc) con el % V basal.
+                filas = deteccion.Detalles
+                    .OrderByDescending(d => d.Valor)
+                    .Select(d => new GraficoPerfil.FilaPerfil(
+                        $"{d.Piso} ({d.Direccion})", d.Valor * 100, Resaltada: true))
+                    .ToList();
+            }
+            else
+            {
+                filas = deteccion.Detalles
+                    .GroupBy(d => d.Piso)
+                    .Select(g => new GraficoPerfil.FilaPerfil(g.Key, g.Max(x => x.Valor), Resaltada: true))
+                    .OrderBy(f => Clave(f.Piso))
+                    .ToList();
+            }
             double? umbral = codigo switch
             {
                 CodigoIrregularidad.Irreg_1aP => 1.2,
@@ -345,6 +546,7 @@ public sealed partial class FormPrincipal
                 CodigoIrregularidad.Irreg_1aA => 0.70,
                 CodigoIrregularidad.Irreg_1bA => 0.60,
                 CodigoIrregularidad.Irreg_2A  => 1.5,
+                CodigoIrregularidad.AusenciaRedundancia => 35.0,
                 _ => (double?)null,
             };
             string titulo = codigo switch
@@ -352,6 +554,7 @@ public sealed partial class FormPrincipal
                 CodigoIrregularidad.Irreg_1aP or CodigoIrregularidad.Irreg_1bP => "δmax / δprom",
                 CodigoIrregularidad.Irreg_1aA or CodigoIrregularidad.Irreg_1bA => "K_i / K_sup",
                 CodigoIrregularidad.Irreg_2A  => "m_i / m_adyacente",
+                CodigoIrregularidad.AusenciaRedundancia => "% V basal",
                 _ => "Valor",
             };
             _graficoPerfilIrreg.Configurar(filas, umbral, titulo);
