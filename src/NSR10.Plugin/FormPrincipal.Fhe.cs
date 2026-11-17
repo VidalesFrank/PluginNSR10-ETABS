@@ -5,6 +5,7 @@ using System.Windows.Forms;
 using NSR10.Core;
 using NSR10.Core.Modelos;
 using NSR10.EtabsAdapter.Modelos;
+using NSR10.Plugin.UI;
 
 namespace NSR10.Plugin;
 
@@ -14,6 +15,7 @@ public sealed partial class FormPrincipal
     private NumericUpDown _nudMasa = null!;
     private Button _btnCalcularFhe = null!;
     private DataGridView _dgvFhe = null!;
+    private GraficoEspectro _graficoEspectro = null!;
 
     private ComboBox _cbFuenteMasa = null!;
     private Button _btnLeerMasa = null!;
@@ -73,7 +75,12 @@ public sealed partial class FormPrincipal
         root.Controls.Add(new Label(), 0, 2);
         root.Controls.Add(_btnCalcularFhe, 1, 2);
 
-        // Grid
+        // Grid + gráfico lado a lado.
+        var split = new SplitContainer
+        {
+            Dock = DockStyle.Fill, Orientation = Orientation.Vertical,
+            SplitterDistance = 540,
+        };
         _dgvFhe = new DataGridView
         {
             Dock = DockStyle.Fill, AutoGenerateColumns = false, ReadOnly = true,
@@ -86,8 +93,23 @@ public sealed partial class FormPrincipal
         _dgvFhe.Columns[0].AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells;
         _dgvFhe.Columns[1].AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells;
         _dgvFhe.Columns[2].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
-        root.SetColumnSpan(_dgvFhe, 2);
-        root.Controls.Add(_dgvFhe, 0, 3);
+        split.Panel1.Controls.Add(_dgvFhe);
+
+        var panelGraf = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8) };
+        var tarjGraf = new Tarjeta
+        {
+            Dock = DockStyle.Fill,
+            Titulo = "Espectro elástico Sa(T)",
+            Subtitulo = "NSR-10 A.2.6 — marcadores en Tc, TL, Ta, Cu·Ta, T_modal, T_def",
+            AcentoBarra = Tema.Primario, Padding = new Padding(10, 48, 10, 10),
+        };
+        _graficoEspectro = new GraficoEspectro { Dock = DockStyle.Fill };
+        tarjGraf.Controls.Add(_graficoEspectro);
+        panelGraf.Controls.Add(tarjGraf);
+        split.Panel2.Controls.Add(panelGraf);
+
+        root.SetColumnSpan(split, 2);
+        root.Controls.Add(split, 0, 3);
 
         // Resumen
         _lblFheResumen = new Label
@@ -131,12 +153,26 @@ public sealed partial class FormPrincipal
         {
             try
             {
+                _estado.Tablas.Helper.InvalidarCache();
                 var masas = _estado.Tablas.GetMassSummaryByStory();
                 if (masas.Count > 0) _estado.MasaKg = masas.Sum(m => m.MasaXKg);
             }
             catch { /* best-effort */ }
         }
         _nudMasa.Value = (decimal)Math.Max(0, _estado.MasaKg);
+
+        // Pre-visualización: si el sitio está definido podemos dibujar el espectro de una vez,
+        // aunque el ingeniero todavía no haya pulsado "Calcular FHE".
+        if (_graficoEspectro is not null)
+        {
+            try
+            {
+                var sitio = _estado.ConstruirSitio();
+                if (sitio is not null && _estado.Suelo != TipoSuelo.F)
+                    _graficoEspectro.Configurar(Espectro.Calcular(sitio), _estado.Periodo);
+            }
+            catch { /* best-effort */ }
+        }
     }
 
     private void FuenteMasaCambio()
@@ -245,6 +281,7 @@ public sealed partial class FormPrincipal
             _lblFheResumen.Text = $"Vs X = {fhe.X.VsKn:F2} kN     Vs Y = {fhe.Y.VsKn:F2} kN     " +
                                   $"W = {_estado.MasaKg * 9.81 / 1000.0:N2} kN";
             _lblFheResumen.ForeColor = Color.DarkGreen;
+            _graficoEspectro.Configurar(esp, per);
             SetStatus("FHE calculado.");
         }
         catch (Exception ex)

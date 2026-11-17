@@ -13,7 +13,9 @@ public sealed class DatabaseTablesHelper
 
     public DatabaseTablesHelper(EtabsSession sesion) => _sesion = sesion;
 
-    /// <summary>Lista las tablas disponibles en el modelo (vista para visualización).</summary>
+    /// <summary>Lista las tablas disponibles en el modelo (vista para visualización).
+    /// Resultado cacheado; llama a <see cref="InvalidarCache"/> tras un análisis para
+    /// refrescar la lista con las tablas de resultados.</summary>
     public IReadOnlyList<string> ListarTablasDisponibles()
     {
         if (_tablasDisponibles is not null) return _tablasDisponibles;
@@ -29,6 +31,14 @@ public sealed class DatabaseTablesHelper
         _tablasDisponibles = claves.ToList();
         return _tablasDisponibles;
     }
+
+    /// <summary>Fuerza un re-listado de tablas la próxima vez. Llamar después de correr el
+    /// análisis o de modificar el modelo, porque el set de tablas disponibles cambia.</summary>
+    public void InvalidarCache() => _tablasDisponibles = null;
+
+    /// <summary>¿Existe alguna de las tablas candidatas en el modelo actual? No lanza.</summary>
+    public bool ExisteAlgunaTabla(params string[] candidatos)
+        => ResolverClaveTabla(candidatos) is not null;
 
     /// <summary>Busca la clave exacta de una tabla, aceptando coincidencia por substring
     /// insensible a mayúsculas. Útil porque los nombres varían entre versiones (p. ej.

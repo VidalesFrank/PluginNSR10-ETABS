@@ -133,6 +133,93 @@ public class DetectorAutomaticoTests
         Assert.Null(r);
     }
 
+    // Reproduce el falso positivo reportado por el usuario: el nivel base en Mass Summary
+    // trae solo el peso propio de arranque de columnas y muros, así que el primer piso aéreo
+    // queda > 1.5× esa masa. Sin exclusión del nivel base, el chequeo marca irregular.
+    [Fact]
+    public void Masa_2A_marca_irregular_cuando_nivel_base_tiene_masa_residual_y_no_se_excluye()
+    {
+        var masas = new[]
+        {
+            new MasaInput("Base",   15_000),   // solo arranque de columnas/muros
+            new MasaInput("Story1", 500_000),  // primer piso real
+            new MasaInput("Story2", 500_000),
+            new MasaInput("Story3", 500_000),
+        };
+        var r = DetectorAutomatico.DetectarMasaDispar(masas);
+        Assert.NotNull(r);  // falso positivo esperado si NO se excluye la base
+        Assert.Contains(r!.Detalles, d => d.Piso == "Story1");
+    }
+
+    [Fact]
+    public void Masa_2A_excluye_nivel_base_y_evita_falso_positivo()
+    {
+        var masas = new[]
+        {
+            new MasaInput("Base",   15_000),   // se excluye por pisoBase
+            new MasaInput("Story1", 500_000),
+            new MasaInput("Story2", 500_000),
+            new MasaInput("Story3", 500_000),
+        };
+        var r = DetectorAutomatico.DetectarMasaDispar(masas, pisoBase: "Base");
+        Assert.Null(r);  // ya no se marca irregular: la base no entra al chequeo A.3.3
+    }
+
+    [Fact]
+    public void Masa_2A_sigue_marcando_piso_intermedio_aun_excluyendo_nivel_base()
+    {
+        var masas = new[]
+        {
+            new MasaInput("Base",   15_000),
+            new MasaInput("Story1", 100),
+            new MasaInput("Story2", 200),      // 2.0× adyacentes → debe marcar
+            new MasaInput("Story3", 100),
+        };
+        var r = DetectorAutomatico.DetectarMasaDispar(masas, pisoBase: "Base");
+        Assert.NotNull(r);
+        Assert.Contains(r!.Detalles, d => d.Piso == "Story2");
+        Assert.DoesNotContain(r.Detalles, d => d.Piso == "Base");
+    }
+
+    [Fact]
+    public void Masa_2A_pisoBase_no_encontrado_no_filtra_silenciosamente()
+    {
+        // Si el nombre del piso base no coincide con ninguna fila, el detector NO debe
+        // esconder data (preferimos falsos positivos antes que falsos negativos silenciosos).
+        var masas = new[]
+        {
+            new MasaInput("Base",   15_000),
+            new MasaInput("Story1", 500_000),
+        };
+        var r = DetectorAutomatico.DetectarMasaDispar(masas, pisoBase: "PisoInexistente");
+        Assert.NotNull(r);  // se comporta como si no se hubiera pasado pisoBase
+    }
+
+    [Fact]
+    public void PisoFlexible_excluye_nivel_base_al_evaluar_rigideces()
+    {
+        // Escenario donde la base entra al algoritmo: se reporta con rigidez menor al
+        // primer piso aéreo (p. ej. por resortes de suelo flexibles o por geometría del
+        // piso base modelado). Sin exclusión del nivel base, 'Base' saldría marcada como
+        // piso flexible — algo que no tiene sentido normativo porque A.3.3 se evalúa para
+        // la estructura SOBRE el nivel base.
+        var filas = new[]
+        {
+            new RigidezInput("Base",   "X",  10_000.0),   // base flexible (modelada así)
+            new RigidezInput("Story1", "X", 100_000.0),
+            new RigidezInput("Story2", "X", 100_000.0),
+            new RigidezInput("Story3", "X", 100_000.0),
+        };
+        var (r1aSin, r1bSin) = DetectorAutomatico.DetectarPisoFlexible(filas);
+        Assert.NotNull(r1aSin);
+        Assert.NotNull(r1bSin);
+        Assert.Equal("Base", r1aSin!.Detalles[0].Piso);
+
+        var (r1aCon, r1bCon) = DetectorAutomatico.DetectarPisoFlexible(filas, pisoBase: "Base");
+        Assert.Null(r1aCon);
+        Assert.Null(r1bCon);
+    }
+
     [Fact]
     public void Masa_2A_distribucion_regular_no_marca()
     {

@@ -6,6 +6,7 @@ using System.Windows.Forms;
 using NSR10.Core;
 using NSR10.Core.Modelos;
 using NSR10.EtabsAdapter;
+using NSR10.Plugin.UI;
 
 namespace NSR10.Plugin;
 
@@ -15,26 +16,43 @@ public sealed partial class FormPrincipal
     private DataGridView _dgvDetalle = null!;
     private Label _lblIrregRes = null!;
     private Label _lblDetalleTitulo = null!;
+    private Label _lblIrregAviso = null!;
     private ComboBox _cbCasoIrreg = null!;
     private Button _btnRecalcularIrreg = null!;
+    private GraficoPerfil _graficoPerfilIrreg = null!;
+    private bool _refrescandoIrreg;
 
     private void ConstruirPestañaIrregularidades()
     {
         var root = new TableLayoutPanel
         {
             Dock = DockStyle.Fill, Padding = new Padding(16),
-            ColumnCount = 2, RowCount = 3,
+            ColumnCount = 2, RowCount = 4,
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 220));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 80));
 
         root.Controls.Add(new Label { Text = "Caso para detección auto", AutoSize = false, TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
         _cbCasoIrreg = new ComboBox { Dock = DockStyle.Left, Width = 320, DropDownStyle = ComboBoxStyle.DropDownList };
-        _cbCasoIrreg.SelectedIndexChanged += (_, _) => RefrescarPestaña_Irregularidades();
+        _cbCasoIrreg.SelectedIndexChanged += (_, _) =>
+        {
+            if (_refrescandoIrreg) return;
+            RefrescarPestaña_Irregularidades();
+        };
         root.Controls.Add(_cbCasoIrreg, 1, 0);
+
+        _lblIrregAviso = new Label
+        {
+            AutoSize = false, Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft, ForeColor = Color.DarkOrange,
+            Font = new Font("Segoe UI", 9f, FontStyle.Italic),
+        };
+        root.SetColumnSpan(_lblIrregAviso, 2);
+        root.Controls.Add(_lblIrregAviso, 0, 1);
 
         // SplitContainer: arriba la lista general; abajo el detalle de la fila seleccionada.
         var split = new SplitContainer
@@ -77,6 +95,11 @@ public sealed partial class FormPrincipal
             Font = new Font("Segoe UI", 9f, FontStyle.Bold),
             Text = "Selecciona una irregularidad para ver el detalle piso a piso.",
         };
+        // Split interno: tabla de evidencias a la izquierda, gráfico de perfil a la derecha.
+        var splitDet = new SplitContainer
+        {
+            Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterDistance = 420,
+        };
         _dgvDetalle = new DataGridView
         {
             Dock = DockStyle.Fill, AutoGenerateColumns = false, ReadOnly = true,
@@ -93,12 +116,17 @@ public sealed partial class FormPrincipal
         _dgvDetalle.Columns.Add(new DataGridViewTextBoxColumn
             { HeaderText = "Criterio activado",
               AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill });
-        panelDet.Controls.Add(_dgvDetalle);
+        splitDet.Panel1.Controls.Add(_dgvDetalle);
+
+        _graficoPerfilIrreg = new GraficoPerfil { Dock = DockStyle.Fill };
+        splitDet.Panel2.Controls.Add(_graficoPerfilIrreg);
+
+        panelDet.Controls.Add(splitDet);
         panelDet.Controls.Add(_lblDetalleTitulo);
         split.Panel2.Controls.Add(panelDet);
 
         root.SetColumnSpan(split, 2);
-        root.Controls.Add(split, 0, 1);
+        root.Controls.Add(split, 0, 2);
 
         var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight };
         _btnRecalcularIrreg = new Button { Text = "Refrescar detección automática", AutoSize = true };
@@ -112,7 +140,7 @@ public sealed partial class FormPrincipal
         };
         footer.Controls.Add(_lblIrregRes);
         root.SetColumnSpan(footer, 2);
-        root.Controls.Add(footer, 0, 2);
+        root.Controls.Add(footer, 0, 3);
 
         _tabIrreg.Controls.Add(root);
     }
@@ -121,9 +149,23 @@ public sealed partial class FormPrincipal
 
     private void RefrescarPestaña_Irregularidades()
     {
+        if (_refrescandoIrreg) return;
+        _refrescandoIrreg = true;
+        try
+        {
+            RefrescarPestaña_IrregularidadesInterno();
+        }
+        finally { _refrescandoIrreg = false; }
+    }
+
+    private void RefrescarPestaña_IrregularidadesInterno()
+    {
+        // Poblar el catálogo una sola vez (manuales siempre visibles aunque no haya análisis).
+        if (_dgvIrreg.Rows.Count == 0) PoblarFilasCatalogo();
+
         // Poblar combo de casos (todos los Quake y RS; el usuario elige para derivas/rigidez).
-        _cbCasoIrreg.BeginUpdate();
         var casoActual = _cbCasoIrreg.SelectedItem as string;
+        _cbCasoIrreg.BeginUpdate();
         _cbCasoIrreg.Items.Clear();
         foreach (var c in _estado.CasosDetectados)
             if (c.Tipo == NSR10.EtabsAdapter.Modelos.TipoCaso.Espectral ||
@@ -134,47 +176,98 @@ public sealed partial class FormPrincipal
         else if (_cbCasoIrreg.Items.Count > 0) _cbCasoIrreg.SelectedIndex = 0;
         _cbCasoIrreg.EndUpdate();
 
-        if (_dgvIrreg.Rows.Count == 0) PoblarFilasCatalogo();
-
         _estado.DeteccionesAuto.Clear();
-        var casoFiltro = _cbCasoIrreg.SelectedItem as string;
+        _lblIrregAviso.Text = "";
 
-        try
+        // Pre-check: el modelo debe estar analizado para 1aP/1bP y 1aA/1bA (que dependen de
+        // tablas de resultados). 2A funciona sin análisis (Mass Summary existe antes).
+        bool hayAnalisis = false;
+        try { hayAnalisis = _estado.Analisis.HayResultados(); }
+        catch (Exception ex)
         {
-            if (!string.IsNullOrEmpty(casoFiltro))
+            SetStatus("No se pudo consultar el estado del análisis: " + ex.Message, esError: true);
+        }
+
+        // Si recién hubo cambios, refrescamos el listado de tablas disponibles.
+        _estado.Tablas.Helper.InvalidarCache();
+
+        if (!hayAnalisis)
+        {
+            _lblIrregAviso.Text = "El modelo no tiene análisis vigente: solo se evaluarán " +
+                                  "irregularidades manuales y de masa (2A). Corre el análisis en ETABS " +
+                                  "y vuelve a refrescar para detectar 1aP/1bP (torsión) y 1aA/1bA (piso flexible).";
+        }
+
+        var casoFiltro = _cbCasoIrreg.SelectedItem as string;
+        var pisoOrden = _estado.Pisos.Select((p, i) => (p.Nombre, i))
+            .ToDictionary(x => x.Nombre, x => x.i, StringComparer.OrdinalIgnoreCase);
+        int Clave(string p) => pisoOrden.TryGetValue(p, out var i) ? i : int.MaxValue;
+
+        // El nivel base del edificio se excluye de los chequeos de altura y torsión: en
+        // Mass Summary el piso base trae solo el peso propio de arranque de columnas/muros
+        // y produciría un falso positivo 2A. En Story Stiffness el nivel base puede tener
+        // rigidez inusualmente alta por apoyos rígidos. NSR-10 A.3.3 se evalúa para la
+        // estructura SOBRE el nivel base (A.4.2).
+        string? pisoBaseExcluir = _estado.PisoBase;
+        if (!string.IsNullOrEmpty(pisoBaseExcluir))
+            AnexarAviso($"Nivel base '{pisoBaseExcluir}' excluido de los chequeos 1aP/1bP, 1aA/1bA y 2A (A.4.2).");
+
+        // Torsión (1aP / 1bP) — requiere análisis y caso seleccionado.
+        if (hayAnalisis && !string.IsNullOrEmpty(casoFiltro))
+        {
+            try
             {
-                var driftFilas = _estado.Tablas.GetMaxOverAvgDrifts()
+                var driftFilas = _estado.Tablas.GetMaxOverAvgDrifts(casoFiltro)
                     .Where(d => string.Equals(d.Caso, casoFiltro, StringComparison.OrdinalIgnoreCase));
                 var (r1aP, r1bP) = DetectorAutomatico.DetectarTorsionales(
-                    AdaptadorIrregularidades.ADriftInputs(driftFilas));
+                    AdaptadorIrregularidades.ADriftInputs(driftFilas), pisoBaseExcluir);
                 if (r1aP is not null) _estado.DeteccionesAuto[CodigoIrregularidad.Irreg_1aP] = r1aP;
                 if (r1bP is not null) _estado.DeteccionesAuto[CodigoIrregularidad.Irreg_1bP] = r1bP;
+            }
+            catch (Exception ex)
+            {
+                AnexarAviso($"No se pudo leer 'Story Max Over Avg Drifts' ({ex.Message}).");
+            }
+        }
 
-                var rigidezFilas = _estado.Tablas.GetStoryStiffness()
+        // Piso flexible (1aA / 1bA) — requiere análisis y caso seleccionado.
+        if (hayAnalisis && !string.IsNullOrEmpty(casoFiltro))
+        {
+            try
+            {
+                var rigidezFilas = _estado.Tablas.GetStoryStiffness(casoFiltro)
                     .Where(r => string.Equals(r.Caso, casoFiltro, StringComparison.OrdinalIgnoreCase));
                 var rigidezInputs = AdaptadorIrregularidades.ARigidezInputs(rigidezFilas).ToList();
-                var pisoOrden = _estado.Pisos.Select((p, i) => (p.Nombre, i))
-                    .ToDictionary(x => x.Nombre, x => x.i, StringComparer.OrdinalIgnoreCase);
                 rigidezInputs.Sort((a, b) => Clave(a.Piso).CompareTo(Clave(b.Piso)));
-                int Clave(string p) => pisoOrden.TryGetValue(p, out var i) ? i : int.MaxValue;
-                var (r1aA, r1bA) = DetectorAutomatico.DetectarPisoFlexible(rigidezInputs);
+                var (r1aA, r1bA) = DetectorAutomatico.DetectarPisoFlexible(rigidezInputs, pisoBaseExcluir);
                 if (r1aA is not null) _estado.DeteccionesAuto[CodigoIrregularidad.Irreg_1aA] = r1aA;
                 if (r1bA is not null) _estado.DeteccionesAuto[CodigoIrregularidad.Irreg_1bA] = r1bA;
             }
+            catch (Exception ex)
+            {
+                AnexarAviso($"No se pudo leer 'Story Stiffness' ({ex.Message}).");
+            }
+        }
 
+        // Masa (2A) — no necesita análisis, pero sí Mass Summary by Story.
+        try
+        {
             var masasFilas = _estado.Tablas.GetMassSummaryByStory();
-            var masas = AdaptadorIrregularidades.AMasaInputsX(masasFilas).ToList();
-            var pisoOrdenM = _estado.Pisos.Select((p, i) => (p.Nombre, i))
-                .ToDictionary(x => x.Nombre, x => x.i, StringComparer.OrdinalIgnoreCase);
-            masas.Sort((a, b) =>
-                (pisoOrdenM.TryGetValue(a.Piso, out var ia) ? ia : int.MaxValue)
-                .CompareTo(pisoOrdenM.TryGetValue(b.Piso, out var ib) ? ib : int.MaxValue));
-            var r2A = DetectorAutomatico.DetectarMasaDispar(masas);
-            if (r2A is not null) _estado.DeteccionesAuto[CodigoIrregularidad.Irreg_2A] = r2A;
+            if (masasFilas.Count > 0)
+            {
+                var masas = AdaptadorIrregularidades.AMasaInputsX(masasFilas).ToList();
+                masas.Sort((a, b) => Clave(a.Piso).CompareTo(Clave(b.Piso)));
+                var r2A = DetectorAutomatico.DetectarMasaDispar(masas, pisoBaseExcluir);
+                if (r2A is not null) _estado.DeteccionesAuto[CodigoIrregularidad.Irreg_2A] = r2A;
+            }
+            else
+            {
+                AnexarAviso("Mass Summary by Story no está disponible aún.");
+            }
         }
         catch (Exception ex)
         {
-            SetStatus("Advertencia al leer tablas de irregularidad: " + ex.Message, esError: true);
+            AnexarAviso($"No se pudo leer 'Mass Summary by Story' ({ex.Message}).");
         }
 
         // Aplicar al grid: marcar presente si hay detección y escribir nota.
@@ -201,6 +294,12 @@ public sealed partial class FormPrincipal
         MostrarDetalleFila();
     }
 
+    private void AnexarAviso(string texto)
+    {
+        if (string.IsNullOrEmpty(_lblIrregAviso.Text)) _lblIrregAviso.Text = texto;
+        else _lblIrregAviso.Text += "  •  " + texto;
+    }
+
     private void PoblarFilasCatalogo()
     {
         _ordenCatalogo = Irregularidades.Catalogo;
@@ -215,6 +314,7 @@ public sealed partial class FormPrincipal
     private void MostrarDetalleFila()
     {
         _dgvDetalle.Rows.Clear();
+        _graficoPerfilIrreg.Configurar(Array.Empty<GraficoPerfil.FilaPerfil>(), null, "Valor");
         if (_dgvIrreg.CurrentRow?.Tag is not CodigoIrregularidad codigo)
         {
             _lblDetalleTitulo.Text = "Selecciona una irregularidad para ver el detalle piso a piso.";
@@ -228,6 +328,33 @@ public sealed partial class FormPrincipal
                 $"{deteccion.Detalles.Count} ocurrencia(s)";
             foreach (var d in deteccion.Detalles)
                 _dgvDetalle.Rows.Add(d.Piso, d.Direccion, d.Valor.ToString("F3"), d.Criterio);
+
+            // Perfil visual: valores por piso de los detalles disponibles.
+            var pisoOrden = _estado.Pisos.Select((p, i) => (p.Nombre, i))
+                .ToDictionary(x => x.Nombre, x => x.i, StringComparer.OrdinalIgnoreCase);
+            int Clave(string p) => pisoOrden.TryGetValue(p, out var i) ? i : int.MaxValue;
+            var filas = deteccion.Detalles
+                .GroupBy(d => d.Piso)
+                .Select(g => new GraficoPerfil.FilaPerfil(g.Key, g.Max(x => x.Valor), Resaltada: true))
+                .OrderBy(f => Clave(f.Piso))
+                .ToList();
+            double? umbral = codigo switch
+            {
+                CodigoIrregularidad.Irreg_1aP => 1.2,
+                CodigoIrregularidad.Irreg_1bP => 1.4,
+                CodigoIrregularidad.Irreg_1aA => 0.70,
+                CodigoIrregularidad.Irreg_1bA => 0.60,
+                CodigoIrregularidad.Irreg_2A  => 1.5,
+                _ => (double?)null,
+            };
+            string titulo = codigo switch
+            {
+                CodigoIrregularidad.Irreg_1aP or CodigoIrregularidad.Irreg_1bP => "δmax / δprom",
+                CodigoIrregularidad.Irreg_1aA or CodigoIrregularidad.Irreg_1bA => "K_i / K_sup",
+                CodigoIrregularidad.Irreg_2A  => "m_i / m_adyacente",
+                _ => "Valor",
+            };
+            _graficoPerfilIrreg.Configurar(filas, umbral, titulo);
         }
         else if (def.Modo == ModoDeteccion.Auto || def.Modo == ModoDeteccion.Semiautomatica)
         {
