@@ -245,18 +245,42 @@ public sealed partial class FormPrincipal
             AnexarAviso($"Nivel base '{pisoBaseExcluir}' excluido de los chequeos 1aP/1bP, 1aA/1bA y 2A (A.4.2).");
 
         // Torsión (1aP / 1bP) — requiere análisis y caso seleccionado.
+        // NSR-10 A.3.3.1.1 compara el movimiento en la dirección del sismo: para sismo X
+        // se chequea la componente δX; para sismo Y la componente δY. La tabla de ETABS
+        // reporta ambas componentes por caso (DirX y DirY): si no filtráramos, un caso
+        // en Y marcaría irregularidad por el movimiento transversal X — falso positivo.
         _ultimoTorsionalComparativo.Clear();
         _lblTorsionalComparativa.Text = "";
         if (hayAnalisis && !string.IsNullOrEmpty(casoFiltro))
         {
             IEnumerable<DriftInput> driftsParaDetector;
             Dictionary<(string, string), double> razonesEtabs = new();
+            var dirCasoETABS = DireccionDelCaso(casoFiltro);
             try
             {
                 var driftFilas = _estado.Tablas.GetMaxOverAvgDrifts(casoFiltro)
                     .Where(d => string.Equals(d.Caso, casoFiltro, StringComparison.OrdinalIgnoreCase))
                     .ToList();
                 foreach (var f in driftFilas) razonesEtabs[(f.Piso, NormalizarDirCorto(f.Direccion))] = f.Razon;
+
+                // Filtrar a la dirección del caso. Si no se puede inferir, avisar y pasar todo.
+                if (dirCasoETABS is not null)
+                {
+                    int antes = driftFilas.Count;
+                    driftFilas = driftFilas
+                        .Where(f => string.Equals(NormalizarDirCorto(f.Direccion), dirCasoETABS, StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                    if (driftFilas.Count == 0 && antes > 0)
+                        AnexarAviso($"La tabla no reportó filas con dirección {dirCasoETABS} para el caso " +
+                                    $"'{casoFiltro}' — revisa que el caso efectivamente cargue en {dirCasoETABS}.");
+                }
+                else
+                {
+                    AnexarAviso($"El caso '{casoFiltro}' no está asignado a X o Y en la pestaña Casos. " +
+                                "El chequeo torsional procesa ambas componentes y puede marcar 1aP/1bP por " +
+                                "movimiento transversal al sismo (falso positivo). Asigna CasoRsX/CasoRsY.");
+                }
+
                 driftsParaDetector = AdaptadorIrregularidades.ADriftInputs(driftFilas);
             }
             catch (Exception ex)
@@ -268,7 +292,7 @@ public sealed partial class FormPrincipal
             // Ruta alterna: chequeo detallado por joints de elementos verticales.
             if (_estado.UsarChequeoTorsionalDetallado)
             {
-                var dirSismo = DireccionDelCaso(casoFiltro);
+                var dirSismo = dirCasoETABS;
                 if (dirSismo is null)
                 {
                     AnexarAviso("Chequeo detallado activo pero el caso seleccionado no coincide con " +
@@ -423,13 +447,32 @@ public sealed partial class FormPrincipal
         return t;
     }
 
-    /// <summary>Resuelve si un caso corresponde al sismo en X o en Y, comparando con las
-    /// asignaciones del usuario en la pestaña Casos. Devuelve null si no es posible.</summary>
+    /// <summary>Resuelve si un caso corresponde al sismo en X o en Y. Prioridad:
+    /// (1) asignación explícita del usuario en la pestaña Casos (CasoRsX / CasoRsY);
+    /// (2) para casos espectrales, inspección de las cargas (U1 → X, U2 → Y) — si hay
+    /// cargas en ambas direcciones es ambiguo y se devuelve null;
+    /// (3) fallback por nombre del caso (contiene X/U1 o Y/U2).
+    /// Devuelve null si no se puede inferir, para que el llamador avise.</summary>
     private string? DireccionDelCaso(string caso)
     {
+        // 1) Asignación explícita.
         if (string.Equals(caso, _estado.CasoRsX, StringComparison.OrdinalIgnoreCase)) return "X";
         if (string.Equals(caso, _estado.CasoRsY, StringComparison.OrdinalIgnoreCase)) return "Y";
-        // Fallback: si el nombre del caso trae "X"/"Y" o "U1"/"U2" explícitos.
+
+        // 2) Inspección de cargas espectrales.
+        var cc = _estado.CasosDetectados.FirstOrDefault(c =>
+            string.Equals(c.Nombre, caso, StringComparison.OrdinalIgnoreCase));
+        if (cc?.Cargas is { Count: > 0 } cargas)
+        {
+            bool enU1 = cargas.Any(l => l.Direccion.StartsWith("U1", StringComparison.OrdinalIgnoreCase));
+            bool enU2 = cargas.Any(l => l.Direccion.StartsWith("U2", StringComparison.OrdinalIgnoreCase));
+            if (enU1 && !enU2) return "X";
+            if (enU2 && !enU1) return "Y";
+            // Carga en ambas: ambiguo, cae a null para que el usuario asigne manualmente.
+            if (enU1 && enU2) return null;
+        }
+
+        // 3) Fallback por nombre.
         var up = caso.ToUpperInvariant();
         if (up.EndsWith("X") || up.Contains("U1")) return "X";
         if (up.EndsWith("Y") || up.Contains("U2")) return "Y";
