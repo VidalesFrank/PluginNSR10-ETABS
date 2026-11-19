@@ -33,3 +33,33 @@ public sealed record RazonTorsionalDetallada(
     double RazonMaxSobrePromedio,
     IReadOnlyList<JointDespl> JointsUsados,
     JointDespl JointMaximo);
+
+/// <summary>Un "lado" perpendicular a la dirección del sismo, representado por los joints
+/// esquineros que lo delimitan y el promedio de |δ| del par. NSR-10 A.3.3.1.1 compara el
+/// movimiento de los dos lados opuestos perpendiculares al sismo.</summary>
+/// <param name="Etiqueta">Nombre descriptivo del lado, p. ej. "Y≈0.00" (lado Sur en sismo X).</param>
+/// <param name="Joints">Joints esquineros del lado, con sus desplazamientos.</param>
+/// <param name="DeltaProm">Promedio de |δ| del par en la dirección del sismo.</param>
+public sealed record ParExtremo(
+    string Etiqueta,
+    IReadOnlyList<JointDespl> Joints,
+    double DeltaProm);
+
+/// <summary>Resultado del chequeo torsional por pares de extremos (metodología NSR-10
+/// A.3.3.1.1): se compara el promedio de |δ| de cada lado perpendicular al sismo y la razón
+/// es el cociente entre el lado más desfavorable y el promedio global.</summary>
+/// <param name="Piso">Piso evaluado.</param>
+/// <param name="Direccion">"X" o "Y".</param>
+/// <param name="LadoA">Lado con coordenada perpendicular mínima (p. ej. Y=0 para sismo X).</param>
+/// <param name="LadoB">Lado opuesto (coordenada perpendicular máxima).</param>
+/// <param name="DeltaMax">Mayor entre DeltaProm de A y B.</param>
+/// <param name="DeltaProm">Promedio de los dos DeltaProm (A y B).</param>
+/// <param name="Razon">DeltaMax / DeltaProm. Compararlo contra 1.2 (1aP) y 1.4 (1bP).</param>
+public sealed record RazonTorsionalPorPares(
+    string Piso,
+    string Direccion,
+    ParExtremo LadoA,
+    ParExtremo LadoB,
+    double DeltaMax,
+    double DeltaProm,
+    double Razon);

@@ -155,4 +155,183 @@ public class ChequeoTorsionalDetalladoTests
         var seleccion = ChequeoTorsionalDetallado.SeleccionarExtremos(joints);
         Assert.Equal(2, seleccion.Count);
     }
+
+    // ---------- CalcularRazonesPorPares (metodología NSR-10 A.3.3.1.1 estricta) ----------
+    //
+    // Edificio rectangular 10 m × 20 m. Las 4 esquinas se llaman C1..C4 y las columnas
+    // interiores C5..C7. En el chequeo por pares SOLO cuentan las esquinas; los interiores
+    // deben ser ignorados aunque aparezcan con derivas grandes.
+    //
+    //   C3 (0,20) -------- C4 (10,20)
+    //       |                |
+    //       |   C7 (5,10)    |      <- joint interior intencionalmente con δ grande
+    //       |                |
+    //   C1 (0,0)  -------- C2 (10,0)
+
+    [Fact]
+    public void PorPares_planta_simetrica_da_razon_1()
+    {
+        var derivas = new[]
+        {
+            new JointDespl("Story1", "X", "C1", 0,  0,  10),
+            new JointDespl("Story1", "X", "C2", 10, 0,  10),
+            new JointDespl("Story1", "X", "C3", 0,  20, 10),
+            new JointDespl("Story1", "X", "C4", 10, 20, 10),
+        };
+        var r = ChequeoTorsionalDetallado.CalcularRazonesPorPares(
+            new[] { "C1", "C2", "C3", "C4" }, derivas)[0];
+        Assert.Equal(1.0, r.Razon, 3);
+        Assert.Equal(10, r.DeltaMax, 3);
+        Assert.Equal(10, r.DeltaProm, 3);
+    }
+
+    [Fact]
+    public void PorPares_torsion_moderada_dispara_1aP_pero_no_1bP()
+    {
+        // Lado Y=0: prom = 10; Lado Y=20: prom = 14. Razón = 14 / 12 = 1.167. No dispara.
+        // Subimos: Lado Y=20: prom = 16. Razón = 16 / 13 = 1.231. Dispara 1aP (>1.2) no 1bP.
+        var derivas = new[]
+        {
+            new JointDespl("Story1", "X", "C1", 0,  0,  10),
+            new JointDespl("Story1", "X", "C2", 10, 0,  10),
+            new JointDespl("Story1", "X", "C3", 0,  20, 16),
+            new JointDespl("Story1", "X", "C4", 10, 20, 16),
+        };
+        var r = ChequeoTorsionalDetallado.CalcularRazonesPorPares(
+            new[] { "C1", "C2", "C3", "C4" }, derivas)[0];
+        Assert.InRange(r.Razon, 1.20, 1.40);
+
+        var (r1a, r1b) = DetectorAutomatico.DetectarTorsionales(
+            ChequeoTorsionalDetallado.ADriftInputs(new[] { r }));
+        Assert.NotNull(r1a);
+        Assert.Null(r1b);
+    }
+
+    [Fact]
+    public void PorPares_torsion_severa_dispara_1aP_y_1bP()
+    {
+        // Lado Y=0: 10; Lado Y=20: 25. Razón = 25 / 17.5 = 1.428.
+        var derivas = new[]
+        {
+            new JointDespl("Story1", "X", "C1", 0,  0,  10),
+            new JointDespl("Story1", "X", "C2", 10, 0,  10),
+            new JointDespl("Story1", "X", "C3", 0,  20, 25),
+            new JointDespl("Story1", "X", "C4", 10, 20, 25),
+        };
+        var r = ChequeoTorsionalDetallado.CalcularRazonesPorPares(
+            new[] { "C1", "C2", "C3", "C4" }, derivas)[0];
+        Assert.True(r.Razon > 1.4);
+
+        var (r1a, r1b) = DetectorAutomatico.DetectarTorsionales(
+            ChequeoTorsionalDetallado.ADriftInputs(new[] { r }));
+        Assert.NotNull(r1a);
+        Assert.NotNull(r1b);
+    }
+
+    [Fact]
+    public void PorPares_ignora_joints_interiores_aunque_tengan_desplazamiento_grande()
+    {
+        // Las 4 esquinas son simétricas (razón 1.0). Un joint interior con δ enorme
+        // NO debe ensuciar el cálculo cuando se lista solo las esquinas como input.
+        var derivas = new[]
+        {
+            new JointDespl("Story1", "X", "C1", 0,  0,  10),
+            new JointDespl("Story1", "X", "C2", 10, 0,  10),
+            new JointDespl("Story1", "X", "C3", 0,  20, 10),
+            new JointDespl("Story1", "X", "C4", 10, 20, 10),
+            new JointDespl("Story1", "X", "C7", 5, 10,  50),  // interior "ruidoso"
+        };
+        var r = ChequeoTorsionalDetallado.CalcularRazonesPorPares(
+            new[] { "C1", "C2", "C3", "C4" }, derivas)[0];
+        Assert.Equal(1.0, r.Razon, 3);
+        Assert.Equal(4, r.LadoA.Joints.Count + r.LadoB.Joints.Count);
+    }
+
+    [Fact]
+    public void PorPares_sismoY_agrupa_por_X_no_por_Y()
+    {
+        // Esquinas en (0,0) (10,0) (0,20) (10,20). Sismo Y → lados perpendiculares son
+        // X=0 (joints C1, C3) y X=10 (joints C2, C4).
+        //   Lado X=0:  prom(10, 10) = 10
+        //   Lado X=10: prom(15, 15) = 15
+        //   razón = 15 / 12.5 = 1.20
+        var derivas = new[]
+        {
+            new JointDespl("Story1", "Y", "C1", 0,  0,  10),
+            new JointDespl("Story1", "Y", "C2", 10, 0,  15),
+            new JointDespl("Story1", "Y", "C3", 0,  20, 10),
+            new JointDespl("Story1", "Y", "C4", 10, 20, 15),
+        };
+        var r = ChequeoTorsionalDetallado.CalcularRazonesPorPares(
+            new[] { "C1", "C2", "C3", "C4" }, derivas)[0];
+        Assert.Equal(1.20, r.Razon, 3);
+        // Lado A (X=0) tiene C1 y C3; Lado B (X=10) tiene C2 y C4.
+        Assert.Contains(r.LadoA.Joints, j => j.JointId == "C1");
+        Assert.Contains(r.LadoA.Joints, j => j.JointId == "C3");
+        Assert.Contains(r.LadoB.Joints, j => j.JointId == "C2");
+        Assert.Contains(r.LadoB.Joints, j => j.JointId == "C4");
+    }
+
+    [Fact]
+    public void PorPares_trabaja_con_valor_absoluto_del_desplazamiento()
+    {
+        var derivas = new[]
+        {
+            new JointDespl("Story1", "X", "C1", 0,  0,  -10),
+            new JointDespl("Story1", "X", "C2", 10, 0,  -10),
+            new JointDespl("Story1", "X", "C3", 0,  20,  15),
+            new JointDespl("Story1", "X", "C4", 10, 20,  15),
+        };
+        var r = ChequeoTorsionalDetallado.CalcularRazonesPorPares(
+            new[] { "C1", "C2", "C3", "C4" }, derivas)[0];
+        Assert.Equal(1.20, r.Razon, 3);
+    }
+
+    [Fact]
+    public void PorPares_consolida_multiples_filas_del_mismo_joint_usando_max_abs()
+    {
+        // JointDrifts suele devolver dos filas (Max/Min) por joint. Comprobamos que
+        // tomamos el |δ| máximo, no el promedio.
+        var derivas = new[]
+        {
+            // C1: max = 12
+            new JointDespl("Story1", "X", "C1", 0,  0,  10),
+            new JointDespl("Story1", "X", "C1", 0,  0, -12),
+            new JointDespl("Story1", "X", "C2", 10, 0,  10),
+            new JointDespl("Story1", "X", "C3", 0,  20, 10),
+            new JointDespl("Story1", "X", "C4", 10, 20, 10),
+        };
+        var r = ChequeoTorsionalDetallado.CalcularRazonesPorPares(
+            new[] { "C1", "C2", "C3", "C4" }, derivas)[0];
+        // Lado Y=0: prom(12, 10) = 11.  Lado Y=20: prom(10, 10) = 10.  prom global = 10.5.
+        Assert.Equal(11.0 / 10.5, r.Razon, 3);
+    }
+
+    [Fact]
+    public void PorPares_omite_piso_si_falta_alguna_esquina()
+    {
+        var derivas = new[]
+        {
+            // Story1 completo
+            new JointDespl("Story1", "X", "C1", 0,  0,  10),
+            new JointDespl("Story1", "X", "C2", 10, 0,  10),
+            new JointDespl("Story1", "X", "C3", 0,  20, 10),
+            new JointDespl("Story1", "X", "C4", 10, 20, 10),
+            // Story2 solo con 2 joints en el mismo lado (perpendicular degenera)
+            new JointDespl("Story2", "X", "C1", 0,  0,  12),
+            new JointDespl("Story2", "X", "C2", 10, 0,  12),
+        };
+        var razones = ChequeoTorsionalDetallado.CalcularRazonesPorPares(
+            new[] { "C1", "C2", "C3", "C4" }, derivas);
+        Assert.Single(razones);
+        Assert.Equal("Story1", razones[0].Piso);
+    }
+
+    [Fact]
+    public void PorPares_requiere_al_menos_dos_esquinas()
+    {
+        Assert.Throws<ArgumentException>(() =>
+            ChequeoTorsionalDetallado.CalcularRazonesPorPares(
+                new[] { "C1" }, Array.Empty<JointDespl>()));
+    }
 }

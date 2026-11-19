@@ -27,6 +27,11 @@ public sealed class EstadoPlugin
     // detallada por joints de elementos verticales (ignorando la tabla agregada de ETABS).
     public bool UsarChequeoTorsionalDetallado { get; set; }
 
+    // IDs de los 4 joints esquineros del edificio para el chequeo torsional por pares
+    // (NSR-10 A.3.3.1.1). Se asume columnas pasantes: un mismo joint "esquinero" existe
+    // en todos los pisos. El usuario puede sobrescribir manualmente.
+    public List<string> EsquinasTorsionales { get; } = new();
+
     public IReadOnlyList<Piso> Pisos { get; set; } = Array.Empty<Piso>();
     public IReadOnlyList<CasoCarga> CasosDetectados { get; set; } = Array.Empty<CasoCarga>();
     public IReadOnlyList<string> Combinaciones { get; set; } = Array.Empty<string>();
