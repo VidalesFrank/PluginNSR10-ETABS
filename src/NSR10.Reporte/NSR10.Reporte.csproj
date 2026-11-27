@@ -1,9 +1,19 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net8.0-windows</TargetFramework>
     <RootNamespace>NSR10.Reporte</RootNamespace>
+    <!-- Habilitamos UseWindowsForms para obtener System.Drawing del Windows Desktop SDK
+         (mismo que usa el Plugin). Sin esto, agregar el paquete System.Drawing.Common
+         produce un conflicto de tipos en runtime: WinForms Control.set_Font(System.Drawing.Font)
+         no encuentra el Font que viene del paquete OOB. Reporte no usa Forms, pero compartir
+         el mismo ensamblado de System.Drawing es la forma limpia de evitar el choque. -->
+    <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ClosedXML" Version="0.104.2" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\NSR10.Core\NSR10.Core.csproj" />

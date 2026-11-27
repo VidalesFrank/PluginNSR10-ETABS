@@ -60,6 +60,25 @@ public static class ProyectoConfigMapper
 
             // Historial se preserva de la config previa (lo mantiene EstadoPlugin.Historial).
             Historial = estado.Historial.ToList(),
+
+            // Fisuración (Fase 8b): modificadores originales — trasladamos del record del
+            // Adapter al DTO plano que persiste al JSON.
+            ModificadoresOriginales = estado.ModificadoresOriginales
+                .Select(o => new ModificadoresOriginalDto
+                {
+                    NombreSeccion = o.NombreSeccion,
+                    EsFrame = o.EsFrame,
+                    Valores = o.Valores,
+                })
+                .ToList(),
+
+            // Fisuración (Fase 8c): snapshots de comportamiento (records nullable, STJ los
+            // serializa directo).
+            SnapshotElastico = estado.SnapshotElastico,
+            SnapshotFisurado = estado.SnapshotFisurado,
+
+            EsModeloFisurado = estado.EsModeloFisurado,
+            ModoDerivaComparacion = estado.ModoDerivaComparacion.ToString(),
         };
     }
 
@@ -122,6 +141,24 @@ public static class ProyectoConfigMapper
 
         estado.Historial.Clear();
         estado.Historial.AddRange(cfg.Historial);
+
+        // Fisuración: recuperamos los modificadores originales guardados en apply anteriores.
+        estado.ModificadoresOriginales.Clear();
+        foreach (var o in cfg.ModificadoresOriginales)
+        {
+            if (o.Valores is null || o.Valores.Length == 0) continue;
+            estado.ModificadoresOriginales.Add(
+                new ModificadoresOriginal(o.NombreSeccion, o.EsFrame, o.Valores));
+        }
+
+        // Snapshots de fisuración — se cargan directamente al estado.
+        estado.SnapshotElastico = cfg.SnapshotElastico;
+        estado.SnapshotFisurado = cfg.SnapshotFisurado;
+
+        estado.EsModeloFisurado = cfg.EsModeloFisurado;
+        if (!string.IsNullOrEmpty(cfg.ModoDerivaComparacion) &&
+            Enum.TryParse<ModoDeriva>(cfg.ModoDerivaComparacion, true, out var modoCmp))
+            estado.ModoDerivaComparacion = modoCmp;
     }
 
     /// <summary>Resuelve las esquinas que quedaron pendientes (como coordenadas) a Names

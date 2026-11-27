@@ -24,7 +24,8 @@ public sealed partial class FormPrincipal : Form
     private TabControl _tabs = null!;
     private TabPage _tabResumen = null!, _tabSitio = null!, _tabCasos = null!, _tabModal = null!,
                     _tabFhe = null!, _tabIrreg = null!, _tabAuditoria = null!, _tabDerivas = null!,
-                    _tabPDelta = null!, _tabAjuste = null!, _tabRecom = null!;
+                    _tabPDelta = null!, _tabAjuste = null!, _tabRecom = null!, _tabReporte = null!,
+                    _tabFisuracion = null!, _tabComparacion = null!;
     private Label _lblStatus = null!;
     private Panel _panelStatus = null!;
 
@@ -138,10 +139,14 @@ public sealed partial class FormPrincipal : Form
         _tabPDelta    = new TabPage("  8 · P-Δ  ");
         _tabAjuste    = new TabPage("  6 · Ajuste  ");
         _tabRecom     = new TabPage("  Recomendaciones  ");
+        _tabReporte   = new TabPage("  9 · Reporte  ");
+        _tabFisuracion = new TabPage("  10 · Fisuración  ");
+        _tabComparacion = new TabPage("  11 · Comparación  ");
         _tabs.TabPages.AddRange(new[] { _tabResumen, _tabSitio, _tabCasos, _tabModal,
                                         _tabFhe, _tabIrreg, _tabAuditoria,
-                                        _tabDerivas, _tabPDelta,
-                                        _tabAjuste, _tabRecom });
+                                        _tabDerivas, _tabPDelta, _tabFisuracion,
+                                        _tabComparacion,
+                                        _tabAjuste, _tabRecom, _tabReporte });
 
         // Barra de status inferior.
         _panelStatus = new Panel
@@ -175,6 +180,9 @@ public sealed partial class FormPrincipal : Form
         ConstruirPestañaPDelta();
         ConstruirPestañaAjuste();
         ConstruirPestañaRecomendaciones();
+        ConstruirPestañaReporte();
+        ConstruirPestañaFisuracion();
+        ConstruirPestañaComparacion();
 
         _tabs.SelectedIndexChanged += (_, _) => PestañaCambiada();
 
@@ -196,6 +204,8 @@ public sealed partial class FormPrincipal : Form
             else if (_tabs.SelectedTab == _tabPDelta)    EntrarPestaña_PDelta();
             else if (_tabs.SelectedTab == _tabAjuste)    RefrescarPestaña_Ajuste();
             else if (_tabs.SelectedTab == _tabRecom)     RefrescarPestaña_Recomendaciones();
+            else if (_tabs.SelectedTab == _tabFisuracion) EntrarPestaña_Fisuracion();
+            else if (_tabs.SelectedTab == _tabComparacion) EntrarPestaña_Comparacion();
         }
         catch (Exception ex)
         {

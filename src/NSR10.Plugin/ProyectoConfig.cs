@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using NSR10.Core.Modelos;
 
 namespace NSR10.Plugin;
 
@@ -58,6 +59,30 @@ public sealed class ProyectoConfig
 
     // Historial (3c)
     public List<SnapshotCorrida> Historial { get; set; } = new();
+
+    // Fisuración (Fase 8b) — modificadores originales de secciones, capturados antes del primer
+    // apply. Permiten revertir al estado elástico exacto sin tener que re-leer desde el .EDB.
+    public List<ModificadoresOriginalDto> ModificadoresOriginales { get; set; } = new();
+
+    // Fisuración (Fase 8c) — snapshots de comportamiento elástico vs fisurado. Records serializables
+    // vía System.Text.Json; permiten re-cargar la comparación sin re-correr análisis.
+    public SnapshotEscenario? SnapshotElastico { get; set; }
+    public SnapshotEscenario? SnapshotFisurado { get; set; }
+
+    // Estado del modelo para evaluar derivas (afecta el límite por defecto).
+    public bool EsModeloFisurado { get; set; }
+
+    // Modo de deriva seleccionado en la pestaña Comparación.
+    public string? ModoDerivaComparacion { get; set; }
+}
+
+/// <summary>Modificadores de una PropFrame (8 valores) o PropArea (10) tal como estaban
+/// ANTES del primer apply de fisuración. El writer los usa para "Revertir a originales".</summary>
+public sealed class ModificadoresOriginalDto
+{
+    public string NombreSeccion { get; set; } = "";
+    public bool EsFrame { get; set; }
+    public double[] Valores { get; set; } = Array.Empty<double>();
 }
 
 /// <summary>Coordenada X,Y de una esquina torsional. Guardarla en vez del Name hace que

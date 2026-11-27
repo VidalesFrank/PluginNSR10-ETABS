@@ -27,6 +27,7 @@ public sealed partial class FormPrincipal
     private ComboBox _cbComboDerX = null!;
     private ComboBox _cbComboDerY = null!;
     private NumericUpDown _nudLimiteDeriva = null!;
+    private ComboBox _cbDerEstado = null!;
     private DataGridView _dgvDer = null!;
     private GraficoLineaPerfil _grafDerX = null!;
     private GraficoLineaPerfil _grafDerY = null!;
@@ -54,11 +55,14 @@ public sealed partial class FormPrincipal
         };
         header.Controls.Add(_lblDerTitulo);
 
-        // Fila de combos + límite.
+        // Fila de combos + límite + botones. Con los combos "Combo X/Y", "Estado modelo",
+        // "Límite" y los 3 botones (Refrescar, Copiar, Diagnosticar), el ancho necesario
+        // ronda los 1400 px. WrapContents=false para mantener todo en una línea.
         var panelCtrl = new FlowLayoutPanel
         {
             FlowDirection = FlowDirection.LeftToRight, WrapContents = false,
-            Location = new Point(18, 44), Width = 900, Height = 32,
+            Location = new Point(18, 44), Width = 1400, Height = 32,
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
         };
         panelCtrl.Controls.Add(new Label { Text = "Combo dir X:", AutoSize = true, Margin = new Padding(0, 8, 4, 0) });
         _cbComboDerX = new ComboBox { Width = 200, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 4, 12, 0) };
@@ -86,11 +90,39 @@ public sealed partial class FormPrincipal
         };
         panelCtrl.Controls.Add(_cbComboDerY);
 
+        panelCtrl.Controls.Add(new Label { Text = "Estado modelo:", AutoSize = true, Margin = new Padding(0, 8, 4, 0) });
+        _cbDerEstado = new ComboBox
+        {
+            Width = 100, DropDownStyle = ComboBoxStyle.DropDownList,
+            Margin = new Padding(0, 4, 8, 0),
+        };
+        _cbDerEstado.Items.AddRange(new object[] { "Elástico", "Fisurado" });
+        _cbDerEstado.SelectedIndex = _estado.EsModeloFisurado ? 1 : 0;
+        _cbDerEstado.SelectedIndexChanged += (_, _) =>
+        {
+            if (_suprimirHandlersDer) return;
+            bool fisurado = _cbDerEstado.SelectedIndex == 1;
+            _estado.EsModeloFisurado = fisurado;
+            // Actualizar límite por defecto: 1.0 % elástico, 1/0.70 ≈ 1.4286 % fisurado.
+            double nuevoLim = fisurado
+                ? ChequeoDerivas.LimiteRegular / 0.70 * 100.0
+                : ChequeoDerivas.LimiteRegular * 100.0;
+            _suprimirHandlersDer = true;
+            try { _nudLimiteDeriva.Value = (decimal)Math.Round(nuevoLim, 4); }
+            finally { _suprimirHandlersDer = false; }
+            MarcarConfigSucia();
+            if (_ultimoDerivas.Count > 0) RearmarTablaDerivasConNuevoLimite();
+        };
+        panelCtrl.Controls.Add(_cbDerEstado);
+
         panelCtrl.Controls.Add(new Label { Text = "Límite Δ/h (%):", AutoSize = true, Margin = new Padding(0, 8, 4, 0) });
+        double valorLimiteInicial = _estado.EsModeloFisurado
+            ? ChequeoDerivas.LimiteRegular / 0.70 * 100.0
+            : ChequeoDerivas.LimiteRegular * 100.0;
         _nudLimiteDeriva = new NumericUpDown
         {
             Width = 80, DecimalPlaces = 3, Minimum = 0.100m, Maximum = 10.000m,
-            Increment = 0.100m, Value = (decimal)(ChequeoDerivas.LimiteRegular * 100.0),
+            Increment = 0.100m, Value = (decimal)Math.Round(valorLimiteInicial, 4),
             Margin = new Padding(0, 4, 8, 0),
         };
         _nudLimiteDeriva.ValueChanged += (_, _) =>
@@ -386,14 +418,24 @@ public sealed partial class FormPrincipal
     private void ActualizarGraficosDerivas(IReadOnlyList<DerivaEvaluacion> evals, double limite)
     {
         // Ordenamos pisos de abajo hacia arriba (natural para edificio) y los convertimos
-        // a % para la visualización de la línea.
+        // a % para la visualización de la línea. El nivel base entra como primer punto con
+        // deriva 0 para que el perfil "arranque" desde la base y la deformada se vea limpia.
         var pisosOrden = _estado.Pisos.OrderBy(p => p.Elevacion).Select(p => p.Nombre).ToList();
+        string? pisoBase = !string.IsNullOrEmpty(_estado.PisoBase) &&
+                           pisosOrden.Contains(_estado.PisoBase, StringComparer.OrdinalIgnoreCase)
+                           ? _estado.PisoBase : null;
 
         (string Piso, double Valor)[] Puntos(string dir, ModoDeriva m)
-            => evals.Where(e => e.Direccion == dir && e.Modo == m)
+        {
+            var puntos = evals.Where(e => e.Direccion == dir && e.Modo == m)
                     .GroupBy(e => e.Piso)
                     .Select(g => (Piso: g.Key, Valor: g.Max(e => e.Razon) * 100.0))
-                    .ToArray();
+                    .ToList();
+            if (puntos.Count > 0 && pisoBase is not null &&
+                !puntos.Any(p => string.Equals(p.Piso, pisoBase, StringComparison.OrdinalIgnoreCase)))
+                puntos.Insert(0, (pisoBase, 0.0));
+            return puntos.ToArray();
+        }
 
         var seriesX = new List<GraficoLineaPerfil.Serie>
         {

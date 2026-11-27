@@ -20,6 +20,17 @@ public sealed class EstadoPlugin
     public CortantesElementosVerticalesReader CortantesElem { get; }
     public DerivasReader DerivasPorModo { get; }
     public CortantesPisoReader CortantesPiso { get; }
+    public SeccionesReader Secciones { get; }
+    public ModificadoresWriter Modificadores { get; }
+
+    // Fisuración (Fase 8b): modificadores de sección capturados antes del primer apply.
+    // Se usan para revertir al estado elástico exacto. Se persisten en el JSON del proyecto.
+    public List<ModificadoresOriginal> ModificadoresOriginales { get; } = new();
+
+    // Fisuración (Fase 8c): snapshots de comportamiento antes/después de fisurar. Permiten
+    // comparar lado a lado los dos escenarios sin re-correr análisis. Se persisten al JSON.
+    public SnapshotEscenario? SnapshotElastico { get; set; }
+    public SnapshotEscenario? SnapshotFisurado { get; set; }
 
     // Cache de joints verticales del modelo (nombre → datos). Se puebla la primera vez
     // que lo pide una pestaña y se refresca cuando el usuario fuerza recarga.
@@ -83,6 +94,14 @@ public sealed class EstadoPlugin
     // estabilidad). El usuario lo cambia con radio buttons en la pestaña P-Δ.
     public ModoDeriva ModoPDelta { get; set; } = ModoDeriva.Verticales;
 
+    // Estado del modelo para evaluar derivas — afecta el límite por defecto en A.6.4:
+    // Elástico → 1.0 %, Fisurado → 1.0/0.70 ≈ 1.4286 %. Persiste en el JSON del proyecto.
+    public bool EsModeloFisurado { get; set; } = false;
+
+    // Modo de deriva seleccionado para la pestaña Comparación (Elástico vs Fisurado).
+    // Default = Entrepiso (tabla ETABS "Story Drifts").
+    public ModoDeriva ModoDerivaComparacion { get; set; } = ModoDeriva.Entrepiso;
+
     // Modal → Fhe
     public double TModalX { get; set; }
     public double TModalY { get; set; }
@@ -119,6 +138,8 @@ public sealed class EstadoPlugin
         CortantesElem = new CortantesElementosVerticalesReader(sesion);
         DerivasPorModo = new DerivasReader(sesion, Tablas.Helper, Derivas);
         CortantesPiso = new CortantesPisoReader(sesion, Tablas.Helper);
+        Secciones = new SeccionesReader(sesion);
+        Modificadores = new ModificadoresWriter(sesion);
     }
 
     public DatosSitio? ConstruirSitio()
