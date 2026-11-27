@@ -278,9 +278,20 @@ public sealed partial class FormPrincipal
             Fila("Vs X", $"{fhe.X.VsKn:F2} kN", "Sa(T)·g·M   A.4.3");
             Fila("Vs Y", $"{fhe.Y.VsKn:F2} kN", "Sa(T)·g·M   A.4.3");
 
+            // Veredicto explícito T modal vs Cu·Ta (NSR-10 A.4.2): si T modal supera Cu·Ta,
+            // el motor tomó Cu·Ta — hay que informarlo al usuario.
+            string veredictoTx = per.TModalX > per.CuTa
+                ? $"⚠ T modal X ({per.TModalX:F3}) > Cu·Ta ({per.CuTa:F3}) — se usó Cu·Ta"
+                : $"✓ T def X = T modal X ({per.TModalX:F3}) ≤ Cu·Ta";
+            string veredictoTy = per.TModalY > per.CuTa
+                ? $"⚠ T modal Y ({per.TModalY:F3}) > Cu·Ta ({per.CuTa:F3}) — se usó Cu·Ta"
+                : $"✓ T def Y = T modal Y ({per.TModalY:F3}) ≤ Cu·Ta";
+            bool algunoLimitado = per.TModalX > per.CuTa || per.TModalY > per.CuTa;
+
             _lblFheResumen.Text = $"Vs X = {fhe.X.VsKn:F2} kN     Vs Y = {fhe.Y.VsKn:F2} kN     " +
-                                  $"W = {_estado.MasaKg * 9.81 / 1000.0:N2} kN";
-            _lblFheResumen.ForeColor = Color.DarkGreen;
+                                  $"W = {_estado.MasaKg * 9.81 / 1000.0:N2} kN\n" +
+                                  veredictoTx + "   ·   " + veredictoTy;
+            _lblFheResumen.ForeColor = algunoLimitado ? Color.DarkOrange : Color.DarkGreen;
             _graficoEspectro.Configurar(esp, per);
             SetStatus("FHE calculado.");
         }

@@ -36,6 +36,25 @@ public sealed class DatabaseTablesHelper
     /// análisis o de modificar el modelo, porque el set de tablas disponibles cambia.</summary>
     public void InvalidarCache() => _tablasDisponibles = null;
 
+    /// <summary>Selecciona SOLO <paramref name="nombre"/> como caso o combo que debe
+    /// aparecer en las tablas que devuelve <see cref="LeerTabla"/>. CRÍTICO: esto es un
+    /// flujo SEPARADO del <c>Results.Setup.SetCaseSelectedForOutput</c>. Las tablas de
+    /// <c>DatabaseTables</c> dependen de <c>SetLoadCases/CombinationsSelectedForDisplay</c>
+    /// — sin esto, un combo recién elegido devuelve 0 filas.</summary>
+    public void SeleccionarParaDisplay(string nombre, bool esCombinacion)
+    {
+        if (string.IsNullOrEmpty(nombre)) return;
+        try
+        {
+            string[] arr = new[] { nombre };
+            if (esCombinacion)
+                _sesion.Modelo.DatabaseTables.SetLoadCombinationsSelectedForDisplay(ref arr);
+            else
+                _sesion.Modelo.DatabaseTables.SetLoadCasesSelectedForDisplay(ref arr);
+        }
+        catch { /* best-effort: si la API no existe o falla, seguimos */ }
+    }
+
     /// <summary>¿Existe alguna de las tablas candidatas en el modelo actual? No lanza.</summary>
     public bool ExisteAlgunaTabla(params string[] candidatos)
         => ResolverClaveTabla(candidatos) is not null;

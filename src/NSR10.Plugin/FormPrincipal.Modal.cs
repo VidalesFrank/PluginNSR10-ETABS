@@ -84,13 +84,18 @@ public sealed partial class FormPrincipal
 
             double sumX = modos.Last().SumUX;
             double sumY = modos.Last().SumUY;
-            string advertencia = (sumX < 0.9 || sumY < 0.9)
-                ? "  ⚠ NSR-10 A.5.4.2: ΣU recomendado ≥ 90 %. Aumenta modos." : "";
-            _lblModalRes.ForeColor = advertencia == "" ? SystemColors.ControlText : Color.DarkOrange;
+            bool cumpleMasaX = sumX >= 0.9;
+            bool cumpleMasaY = sumY >= 0.9;
+            string vx = cumpleMasaX ? $"✓ ΣUX = {sumX:P1} ≥ 90 %"
+                                    : $"⚠ ΣUX = {sumX:P1} < 90 % — aumenta modos (A.5.4.2)";
+            string vy = cumpleMasaY ? $"✓ ΣUY = {sumY:P1} ≥ 90 %"
+                                    : $"⚠ ΣUY = {sumY:P1} < 90 % — aumenta modos (A.5.4.2)";
+            bool fallaMasa = !cumpleMasaX || !cumpleMasaY;
+            _lblModalRes.ForeColor = fallaMasa ? Color.DarkOrange : Color.DarkGreen;
             _lblModalRes.Text =
                 $"T fundamental X = {tx.PeriodoS:F4} s (modo {tx.NumeroModo}, UX={tx.UX:P2})\n" +
                 $"T fundamental Y = {ty.PeriodoS:F4} s (modo {ty.NumeroModo}, UY={ty.UY:P2})\n" +
-                $"ΣUX = {sumX:P1}   ΣUY = {sumY:P1}{advertencia}";
+                vx + "   ·   " + vy;
         }
         catch (Exception ex)
         {

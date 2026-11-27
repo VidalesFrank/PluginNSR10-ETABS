@@ -18,6 +18,8 @@ public sealed class EstadoPlugin
     public ElementosVerticalesReader Verticales { get; }
     public DesplazamientosJointReader Derivas { get; }
     public CortantesElementosVerticalesReader CortantesElem { get; }
+    public DerivasReader DerivasPorModo { get; }
+    public CortantesPisoReader CortantesPiso { get; }
 
     // Cache de joints verticales del modelo (nombre → datos). Se puebla la primera vez
     // que lo pide una pestaña y se refresca cuando el usuario fuerza recarga.
@@ -32,6 +34,15 @@ public sealed class EstadoPlugin
     // en todos los pisos. El usuario puede sobrescribir manualmente.
     public List<string> EsquinasTorsionales { get; } = new();
 
+    // Esquinas pendientes de resolución (vienen del JSON como coordenadas X,Y porque los
+    // Names pueden cambiar entre ediciones del modelo ETABS). Se convierten a Names cuando
+    // el cache de JointsVerticales está disponible (al entrar a Irregularidades).
+    public List<CoordEsquina> EsquinasPorCoords { get; } = new();
+
+    // Historial lite de corridas de irregularidades para auditoría (3c). Se agrega snapshot
+    // cuando el valor de R resultante cambia desde la última. Se persiste al JSON.
+    public List<SnapshotCorrida> Historial { get; } = new();
+
     public IReadOnlyList<Piso> Pisos { get; set; } = Array.Empty<Piso>();
     public IReadOnlyList<CasoCarga> CasosDetectados { get; set; } = Array.Empty<CasoCarga>();
     public IReadOnlyList<string> Combinaciones { get; set; } = Array.Empty<string>();
@@ -45,10 +56,32 @@ public sealed class EstadoPlugin
     public string? PisoBase { get; set; }
     public double HnMetros { get; set; }
 
+    // Sistema resistente NSR-10 con categoría de disipación. Al setearlos, el R0 se recalcula
+    // automáticamente desde el catálogo (salvo que R0OverrideManual esté activo).
+    public SistemaResistente? SistemaResistente { get; set; }
+    public CategoriaDisipacion Categoria { get; set; } = CategoriaDisipacion.DMO;
+    public bool R0OverrideManual { get; set; }
+
     // Casos
     public string? CasoModal { get; set; }
     public string? CasoRsX { get; set; }
     public string? CasoRsY { get; set; }
+
+    // Casos sísmicos (Quake o RS) para evaluar irregularidades direccionales. Se separan de
+    // CasoRsX/CasoRsY (que están reservados para el ajuste dinámico de Fase 6/7 y deben ser
+    // RS obligatoriamente) porque el usuario puede querer usar FHE estático para evaluar
+    // torsión / piso flexible sin cambiar la configuración del ajuste.
+    public string? CasoIrregX { get; set; }
+    public string? CasoIrregY { get; set; }
+
+    // Combinaciones (o casos) para el chequeo de derivas por dirección. Pueden ser combos
+    // del modelo o casos sísmicos; se persisten al JSON del proyecto.
+    public string? ComboDerivaX { get; set; }
+    public string? ComboDerivaY { get; set; }
+
+    // Modo de deriva que alimenta P-Δ. Default = Verticales (lo más conservador para
+    // estabilidad). El usuario lo cambia con radio buttons en la pestaña P-Δ.
+    public ModoDeriva ModoPDelta { get; set; } = ModoDeriva.Verticales;
 
     // Modal → Fhe
     public double TModalX { get; set; }
@@ -84,6 +117,8 @@ public sealed class EstadoPlugin
         Verticales = new ElementosVerticalesReader(sesion);
         Derivas = new DesplazamientosJointReader(sesion);
         CortantesElem = new CortantesElementosVerticalesReader(sesion);
+        DerivasPorModo = new DerivasReader(sesion, Tablas.Helper, Derivas);
+        CortantesPiso = new CortantesPisoReader(sesion, Tablas.Helper);
     }
 
     public DatosSitio? ConstruirSitio()

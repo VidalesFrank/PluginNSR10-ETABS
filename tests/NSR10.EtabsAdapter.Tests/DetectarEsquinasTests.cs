@@ -10,8 +10,9 @@ namespace NSR10.EtabsAdapter.Tests;
 public class DetectarEsquinasTests
 {
     private static JointVertical J(string name, double x, double y,
-        bool enCol = true, bool enMuro = false, double z = 0, string story = "Story1")
-        => new(name, story, x, y, z, enCol, enMuro);
+        bool enCol = true, bool enMuro = false, double z = 0, string story = "Story1",
+        string? label = null)
+        => new(name, label ?? name, story, x, y, z, enCol, enMuro);
 
     [Fact]
     public void Devuelve_4_esquinas_para_planta_rectangular_simple()

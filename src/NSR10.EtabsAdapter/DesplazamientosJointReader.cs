@@ -27,14 +27,15 @@ public sealed class DesplazamientosJointReader
     public IReadOnlyList<JointDespl> LeerDerivasPorJoint(
         string caso,
         string direccion,
-        IReadOnlyDictionary<string, JointVertical> jointsVerticales)
+        IReadOnlyDictionary<string, JointVertical> jointsVerticales,
+        bool esCombinacion = false)
     {
         if (string.IsNullOrWhiteSpace(caso))
             throw new ArgumentException("Caso vacío", nameof(caso));
         if (direccion != "X" && direccion != "Y")
             throw new ArgumentException("Dirección debe ser 'X' o 'Y'", nameof(direccion));
 
-        SeleccionarCasoParaOutput(caso);
+        SeleccionarOutput(caso, esCombinacion);
 
         int num = 0;
         string[] story = Array.Empty<string>(), label = Array.Empty<string>(), name = Array.Empty<string>();
@@ -79,11 +80,18 @@ public sealed class DesplazamientosJointReader
         return x.Concat(y).ToList();
     }
 
-    private void SeleccionarCasoParaOutput(string caso)
+    /// <summary>CRÍTICO: distingue combinación de caso. Llamar
+    /// <c>SetCaseSelectedForOutput</c> con un nombre de combo (o viceversa) puede crashear
+    /// ETABS nativamente — el CLR no lo atrapa.</summary>
+    private void SeleccionarOutput(string nombre, bool esCombinacion)
     {
         Check.Ok(_sesion.Modelo.Results.Setup.DeselectAllCasesAndCombosForOutput(),
             "Setup.DeselectAllCasesAndCombosForOutput");
-        Check.Ok(_sesion.Modelo.Results.Setup.SetCaseSelectedForOutput(caso, true),
-            $"Setup.SetCaseSelectedForOutput({caso})");
+        if (esCombinacion)
+            Check.Ok(_sesion.Modelo.Results.Setup.SetComboSelectedForOutput(nombre, true),
+                $"Setup.SetComboSelectedForOutput({nombre})");
+        else
+            Check.Ok(_sesion.Modelo.Results.Setup.SetCaseSelectedForOutput(nombre, true),
+                $"Setup.SetCaseSelectedForOutput({nombre})");
     }
 }

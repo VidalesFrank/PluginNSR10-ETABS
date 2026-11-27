@@ -64,17 +64,17 @@ public sealed partial class FormPrincipal
 
         sel.Controls.Add(new Label { Text = "Caso modal", AutoSize = true, TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
         _cbCasoModal = ComboCaso();
-        _cbCasoModal.SelectedIndexChanged += (_, _) => _estado.CasoModal = _cbCasoModal.SelectedItem as string;
+        _cbCasoModal.SelectedIndexChanged += (_, _) => { _estado.CasoModal = _cbCasoModal.SelectedItem as string; MarcarConfigSucia(); };
         sel.Controls.Add(_cbCasoModal, 1, 0);
 
         sel.Controls.Add(new Label { Text = "Caso RS en X", AutoSize = true, TextAlign = ContentAlignment.MiddleLeft }, 0, 1);
         _cbCasoRsX = ComboCaso();
-        _cbCasoRsX.SelectedIndexChanged += (_, _) => _estado.CasoRsX = _cbCasoRsX.SelectedItem as string;
+        _cbCasoRsX.SelectedIndexChanged += (_, _) => { _estado.CasoRsX = _cbCasoRsX.SelectedItem as string; MarcarConfigSucia(); };
         sel.Controls.Add(_cbCasoRsX, 1, 1);
 
         sel.Controls.Add(new Label { Text = "Caso RS en Y", AutoSize = true, TextAlign = ContentAlignment.MiddleLeft }, 0, 2);
         _cbCasoRsY = ComboCaso();
-        _cbCasoRsY.SelectedIndexChanged += (_, _) => _estado.CasoRsY = _cbCasoRsY.SelectedItem as string;
+        _cbCasoRsY.SelectedIndexChanged += (_, _) => { _estado.CasoRsY = _cbCasoRsY.SelectedItem as string; MarcarConfigSucia(); };
         sel.Controls.Add(_cbCasoRsY, 1, 2);
 
         root.Controls.Add(sel, 0, 2);

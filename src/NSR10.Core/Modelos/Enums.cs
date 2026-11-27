@@ -10,6 +10,11 @@ public enum GrupoUso { I, II, III, IV }
 /// <summary>Zona de amenaza sísmica (tabla NSR-10 A.2.3-2, columna informativa en el CSV).</summary>
 public enum ZonaAmenaza { BAJA, INTERMEDIA, ALTA }
 
+/// <summary>Categoría de disipación de energía del sistema sismo-resistente (NSR-10 A.3.1):
+/// DMI (mínima), DMO (moderada) y DES (especial). Combinado con el sistema estructural y la
+/// zona de amenaza, determina el valor de R₀ (A.3-1 a A.3-4) y las limitaciones de altura.</summary>
+public enum CategoriaDisipacion { DMI, DMO, DES }
+
 /// <summary>Dirección principal del edificio.</summary>
 public enum Direccion { X, Y }
 

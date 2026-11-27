@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
+using System.Text;
 using System.Windows.Forms;
 using NSR10.Core;
 using NSR10.Core.Modelos;
@@ -17,7 +18,8 @@ public sealed partial class FormPrincipal
     private Label _lblIrregRes = null!;
     private Label _lblDetalleTitulo = null!;
     private Label _lblIrregAviso = null!;
-    private ComboBox _cbCasoIrreg = null!;
+    private ComboBox _cbCasoIrregX = null!;
+    private ComboBox _cbCasoIrregY = null!;
     private Button _btnRecalcularIrreg = null!;
     private CheckBox _chkTorsionalDetallado = null!;
     private Label _lblTorsionalComparativa = null!;
@@ -25,6 +27,7 @@ public sealed partial class FormPrincipal
     private GroupBox _grpEsquinas = null!;
     private TextBox _txtEsq1 = null!, _txtEsq2 = null!, _txtEsq3 = null!, _txtEsq4 = null!;
     private Button _btnDetectarEsq = null!;
+    private Button _btnDiagnosticarEsq = null!;
     private Label _lblEsquinasEstado = null!;
     private bool _refrescandoIrreg;
 
@@ -51,14 +54,31 @@ public sealed partial class FormPrincipal
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 80));
 
-        root.Controls.Add(new Label { Text = "Caso para detección auto", AutoSize = false, TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
+        root.Controls.Add(new Label { Text = "Casos sísmicos para auto-chequeo", AutoSize = false, TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
         var panelCaso = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
-        _cbCasoIrreg = new ComboBox { Width = 320, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 6, 12, 0) };
-        _cbCasoIrreg.SelectedIndexChanged += (_, _) =>
+
+        panelCaso.Controls.Add(new Label { Text = "Dir X:", AutoSize = true, Margin = new Padding(0, 10, 4, 0) });
+        _cbCasoIrregX = new ComboBox { Width = 190, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 6, 10, 0) };
+        _cbCasoIrregX.SelectedIndexChanged += (_, _) =>
         {
             if (_refrescandoIrreg) return;
+            _estado.CasoIrregX = _cbCasoIrregX.SelectedItem as string;
+            MarcarConfigSucia();
             RefrescarPestaña_Irregularidades();
         };
+        panelCaso.Controls.Add(_cbCasoIrregX);
+
+        panelCaso.Controls.Add(new Label { Text = "Dir Y:", AutoSize = true, Margin = new Padding(0, 10, 4, 0) });
+        _cbCasoIrregY = new ComboBox { Width = 190, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 6, 10, 0) };
+        _cbCasoIrregY.SelectedIndexChanged += (_, _) =>
+        {
+            if (_refrescandoIrreg) return;
+            _estado.CasoIrregY = _cbCasoIrregY.SelectedItem as string;
+            MarcarConfigSucia();
+            RefrescarPestaña_Irregularidades();
+        };
+        panelCaso.Controls.Add(_cbCasoIrregY);
+
         _chkTorsionalDetallado = new CheckBox
         {
             Text = "Chequeo torsional por joints de columnas/muros (ignora voladizos)",
@@ -70,9 +90,9 @@ public sealed partial class FormPrincipal
         {
             if (_refrescandoIrreg) return;
             _estado.UsarChequeoTorsionalDetallado = _chkTorsionalDetallado.Checked;
+            MarcarConfigSucia();
             RefrescarPestaña_Irregularidades();
         };
-        panelCaso.Controls.Add(_cbCasoIrreg);
         panelCaso.Controls.Add(_chkTorsionalDetallado);
         root.Controls.Add(panelCaso, 1, 0);
 
@@ -229,6 +249,13 @@ public sealed partial class FormPrincipal
         _btnDetectarEsq.Click += (_, _) => DetectarEsquinas();
         fila.Controls.Add(_btnDetectarEsq);
 
+        _btnDiagnosticarEsq = new Button
+        {
+            Text = "Diagnosticar detección", AutoSize = true, Margin = new Padding(4, 0, 0, 0),
+        };
+        _btnDiagnosticarEsq.Click += (_, _) => MostrarDiagnosticoEsquinas();
+        fila.Controls.Add(_btnDiagnosticarEsq);
+
         _lblEsquinasEstado = new Label
         {
             AutoSize = true, Margin = new Padding(12, 6, 0, 0),
@@ -245,16 +272,26 @@ public sealed partial class FormPrincipal
     private void AplicarEsquinasDesdeUi()
     {
         if (_refrescandoIrreg) return;
-        var nuevos = new[]
+        var pisoObjetivo = DeterminarStoryCorte();
+        var entradas = new[]
         {
             _txtEsq1.Text?.Trim() ?? "",
             _txtEsq2.Text?.Trim() ?? "",
             _txtEsq3.Text?.Trim() ?? "",
             _txtEsq4.Text?.Trim() ?? "",
-        }.Where(s => !string.IsNullOrEmpty(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }.Where(s => !string.IsNullOrEmpty(s)).ToList();
+
+        // Lo que el usuario escribe es casi seguro un Label ("8", "36"). Lo resolvemos a
+        // Name con el piso objetivo como desambiguador. Si el usuario escribió un Name
+        // directo, ResolverNameDesdeEntrada lo deja pasar.
+        var nuevos = entradas
+            .Select(e => ResolverNameDesdeEntrada(e, pisoObjetivo))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
         _estado.EsquinasTorsionales.Clear();
         _estado.EsquinasTorsionales.AddRange(nuevos);
+        MarcarConfigSucia();
         RefrescarPestaña_Irregularidades();
     }
 
@@ -287,10 +324,12 @@ public sealed partial class FormPrincipal
                 ? "(pocas candidatas, se tomaron todas)"
                 : $"dist. a bbox: [{string.Join(", ", resultado.DistanciasBbox.Select(d => d.ToString("F2")))}] m";
             string filtroTxt = resultado.SoloColumnas ? "solo columnas" : "columnas + muros";
+            string elegidosLabels = string.Join(", ", resultado.JointIds.Select(LabelDeName));
             _lblEsquinasEstado.Text =
                 $"Piso usado: {pisoUsado}  ·  {resultado.Candidatos} candidatos ({filtroTxt})  ·  " +
-                $"{distTxt}  ·  elegidos: {string.Join(", ", resultado.JointIds)}";
+                $"{distTxt}  ·  elegidos (labels): {elegidosLabels}";
             _lblEsquinasEstado.ForeColor = Color.DarkGreen;
+            MarcarConfigSucia();
             RefrescarPestaña_Irregularidades();
         }
         catch (Exception ex)
@@ -298,6 +337,188 @@ public sealed partial class FormPrincipal
             _lblEsquinasEstado.Text = $"Detección falló: {ex.Message}";
             _lblEsquinasEstado.ForeColor = Color.Firebrick;
         }
+    }
+
+    /// <summary>Volcado detallado del estado de detección de esquinas: clasificación de
+    /// frames/áreas en ETABS, pisos y sus elevaciones, joints verticales detectados y
+    /// agrupados por piso, pool filtrado al piso objetivo con sus coordenadas, bbox y
+    /// esquinas elegidas. Se muestra en un dialog con botón para copiar al portapapeles.
+    /// El propósito es identificar por qué la detección automática puede estar escogiendo
+    /// joints geométricamente equivocados (planta no rectangular, tolerancia de elevación
+    /// muy estricta, frames no clasificados como columna, piso objetivo mal calculado).</summary>
+    private void MostrarDiagnosticoEsquinas()
+    {
+        try
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("=== Diagnóstico de detección de esquinas ===");
+            sb.AppendLine($"Generado: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+            sb.AppendLine();
+
+            var df = _estado.Verticales.DiagnosticarFrames();
+            sb.AppendLine($"Frames totales: {df.Total}");
+            sb.AppendLine($"  · Columnas (Design Orientation = Column): {df.Columna}");
+            sb.AppendLine($"  · Vigas (Beam): {df.Viga}");
+            sb.AppendLine($"  · Otros / Null (brace, no clasificado, inclinados): {df.Otros}");
+            if (df.Error > 0) sb.AppendLine($"  · Con error al leer orientación: {df.Error}");
+            sb.AppendLine();
+
+            var da = _estado.Verticales.DiagnosticarAreas();
+            sb.AppendLine($"Áreas totales: {da.Total}");
+            sb.AppendLine($"  · Muros (Design Orientation = Wall): {da.Muro}");
+            sb.AppendLine($"  · Otros / Null (losas, rampas): {da.Otros}");
+            if (da.Error > 0) sb.AppendLine($"  · Con error al leer orientación: {da.Error}");
+            sb.AppendLine();
+
+            sb.AppendLine("Pisos reportados por ETABS (ascendente):");
+            foreach (var p in _estado.Pisos.OrderBy(p => p.Elevacion))
+            {
+                string master = p.EsMaestro ? "  [master]" : "";
+                sb.AppendLine($"  · {p.Nombre,-14} elev={p.Elevacion,8:F3} m   altura={p.Altura,6:F3} m{master}");
+            }
+            sb.AppendLine();
+            sb.AppendLine($"PisoBase configurado (pestaña Sitio): {(_estado.PisoBase ?? "(no definido)")}");
+
+            string? pisoObjetivo = DeterminarStoryCorte();
+            sb.AppendLine($"Piso objetivo para esquinas: {(pisoObjetivo ?? "(no se pudo determinar)")}");
+            sb.AppendLine();
+
+            var cache = GetJointsVerticalesCache();
+            sb.AppendLine($"Joints verticales en caché: {cache.Count}");
+            if (cache.Count > 0)
+            {
+                double zMin = cache.Values.Min(j => j.Z);
+                double zMax = cache.Values.Max(j => j.Z);
+                int sinPiso = cache.Values.Count(j => string.IsNullOrEmpty(j.Story));
+                sb.AppendLine($"  · Rango Z: [{zMin:F3}, {zMax:F3}] m");
+                sb.AppendLine($"  · Columnas: {cache.Values.Count(j => j.ViveEnColumna)}   Muros: {cache.Values.Count(j => j.ViveEnMuro)}");
+                sb.AppendLine($"  · Sin piso asignado (fuera de tolerancia ±1 mm en AsignarPisos): {sinPiso}");
+                if (sinPiso > 0)
+                {
+                    sb.AppendLine("     Muestra de joints sin piso (ETABS no pudo resolver Label/Story):");
+                    foreach (var j in cache.Values.Where(j => string.IsNullOrEmpty(j.Story)).Take(5))
+                        sb.AppendLine($"       Label={j.Label,-6} Name={j.Name,-12} Z={j.Z,8:F4} m");
+                }
+
+                var porPiso = cache.Values
+                    .GroupBy(j => string.IsNullOrEmpty(j.Story) ? "(sin piso)" : j.Story)
+                    .Select(g => new {
+                        Piso = g.Key,
+                        Total = g.Count(),
+                        Col = g.Count(j => j.ViveEnColumna),
+                        Mur = g.Count(j => j.ViveEnMuro),
+                    })
+                    .ToList();
+
+                var ordenPiso = _estado.Pisos.Select((p, i) => (p.Nombre, i))
+                    .ToDictionary(x => x.Nombre, x => x.i, StringComparer.OrdinalIgnoreCase);
+                int Clave(string p) => ordenPiso.TryGetValue(p, out var i) ? i : int.MaxValue;
+
+                sb.AppendLine("  · Distribución por piso:");
+                foreach (var g in porPiso.OrderBy(x => Clave(x.Piso)))
+                    sb.AppendLine($"       {g.Piso,-14} total={g.Total,3}   col={g.Col,3}   muro={g.Mur,3}");
+            }
+            sb.AppendLine();
+
+            var (pool, pisoUsado, fuente) = ObtenerPoolDeCandidatos(cache);
+            sb.AppendLine($"Pool filtrado (fuente: {fuente}):");
+            sb.AppendLine($"  · Piso usado: {pisoUsado}");
+            sb.AppendLine($"  · Tamaño del pool: {pool.Count}");
+
+            if (pool.Count > 0)
+            {
+                double xMin = pool.Min(j => j.X), xMax = pool.Max(j => j.X);
+                double yMin = pool.Min(j => j.Y), yMax = pool.Max(j => j.Y);
+                sb.AppendLine($"  · Bbox del pool: X=[{xMin:F3}, {xMax:F3}]   Y=[{yMin:F3}, {yMax:F3}]   m");
+                sb.AppendLine($"  · En pool — columnas: {pool.Count(j => j.ViveEnColumna)}   muros: {pool.Count(j => j.ViveEnMuro)}");
+                sb.AppendLine();
+                sb.AppendLine("  Joints del pool (ordenados por Y, luego X). [C]=columna, [M]=muro:");
+                sb.AppendLine("  Label = visible en ETABS; Name = unique interno (usado para joins de datos).");
+                foreach (var j in pool.OrderBy(j => j.Y).ThenBy(j => j.X))
+                {
+                    string tags = (j.ViveEnColumna ? "C" : "") + (j.ViveEnMuro ? "M" : "");
+                    sb.AppendLine($"       Label={j.Label,-6} Name={j.Name,-12} X={j.X,10:F3}  Y={j.Y,10:F3}  Z={j.Z,8:F3}  [{tags}]");
+                }
+                sb.AppendLine();
+
+                var res = ElementosVerticalesReader.DetectarEsquinas(pool);
+                sb.AppendLine("Detección de esquinas (algoritmo actual = más cercano a cada vértice del bbox):");
+                sb.AppendLine($"  · Candidatos tras filtro de pool: {res.Candidatos}   (solo columnas: {(res.SoloColumnas ? "sí" : "no")})");
+                if (res.DistanciasBbox.Count == 4)
+                {
+                    string[] vert = { "(xmin,ymin)", "(xmax,ymin)", "(xmin,ymax)", "(xmax,ymax)" };
+                    for (int i = 0; i < 4; i++)
+                    {
+                        string nm = i < res.JointIds.Count ? res.JointIds[i] : "(n/a)";
+                        string lb = i < res.JointIds.Count ? LabelDeName(res.JointIds[i]) : "(n/a)";
+                        sb.AppendLine($"  · {vert[i],-14} → Label={lb,-6} Name={nm,-12} d_bbox={res.DistanciasBbox[i],7:F3} m");
+                    }
+                }
+                else
+                {
+                    var listado = res.JointIds.Select(n => $"Label={LabelDeName(n)} (Name={n})");
+                    sb.AppendLine($"  · {res.JointIds.Count} joint(s) escogido(s) (había menos de 4 candidatos en el pool): {string.Join(" | ", listado)}");
+                }
+                sb.AppendLine();
+                sb.AppendLine("Lectura rápida:");
+                sb.AppendLine("  · Si d_bbox es grande (> 0.5 m) en alguna esquina, puede que la planta no sea");
+                sb.AppendLine("    rectangular (L/U/T) y el joint elegido no sea una esquina real.");
+                sb.AppendLine("  · Si el pool es pequeño comparado con el total de joints verticales, revisa que");
+                sb.AppendLine("    el piso objetivo sea el correcto y que la asignación por elevación esté funcionando.");
+                sb.AppendLine("  · Si hay joints 'sin piso' muchos, baja la tolerancia (desfases de losa en el modelo).");
+                sb.AppendLine("  · Si 'Columnas en pool' es 0, los frames verticales no están clasificados como Column.");
+            }
+            else
+            {
+                sb.AppendLine("  ⚠ Pool vacío — no hay joints para detectar esquinas.");
+            }
+
+            MostrarReporteEnDialogo("Diagnóstico de detección de esquinas", sb.ToString());
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                $"Falló el diagnóstico:\n\n{ex.Message}\n\n{ex.StackTrace}",
+                "Diagnóstico", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void MostrarReporteEnDialogo(string titulo, string texto)
+    {
+        using var dlg = new Form
+        {
+            Text = titulo,
+            Size = new Size(960, 640),
+            StartPosition = FormStartPosition.CenterParent,
+            MinimizeBox = false,
+            MaximizeBox = true,
+            ShowInTaskbar = false,
+        };
+        var tb = new TextBox
+        {
+            Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
+            ScrollBars = ScrollBars.Both, WordWrap = false,
+            Font = new Font("Consolas", 9.5f),
+            Text = texto,
+        };
+        var panelBtn = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom, Height = 44,
+            FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8),
+        };
+        var btnCerrar = new Button { Text = "Cerrar", AutoSize = true, Margin = new Padding(4) };
+        btnCerrar.Click += (_, _) => dlg.Close();
+        var btnCopy = new Button { Text = "Copiar al portapapeles", AutoSize = true, Margin = new Padding(4) };
+        btnCopy.Click += (_, _) =>
+        {
+            try { Clipboard.SetText(texto); btnCopy.Text = "¡Copiado!"; }
+            catch (Exception ex) { btnCopy.Text = "Error al copiar: " + ex.Message; }
+        };
+        panelBtn.Controls.Add(btnCerrar);
+        panelBtn.Controls.Add(btnCopy);
+        dlg.Controls.Add(tb);
+        dlg.Controls.Add(panelBtn);
+        dlg.ShowDialog(this);
     }
 
     /// <summary>Devuelve los joints candidatos al cálculo de esquinas, filtrados al
@@ -332,11 +553,13 @@ public sealed partial class FormPrincipal
 
     private void VolcarEsquinasAUi()
     {
+        // El estado guarda Names (ID interno) para joins con JointDrifts. La UI muestra
+        // Labels (lo que el usuario ve en ETABS).
         var e = _estado.EsquinasTorsionales;
-        _txtEsq1.Text = e.Count > 0 ? e[0] : "";
-        _txtEsq2.Text = e.Count > 1 ? e[1] : "";
-        _txtEsq3.Text = e.Count > 2 ? e[2] : "";
-        _txtEsq4.Text = e.Count > 3 ? e[3] : "";
+        _txtEsq1.Text = e.Count > 0 ? LabelDeName(e[0]) : "";
+        _txtEsq2.Text = e.Count > 1 ? LabelDeName(e[1]) : "";
+        _txtEsq3.Text = e.Count > 2 ? LabelDeName(e[2]) : "";
+        _txtEsq4.Text = e.Count > 3 ? LabelDeName(e[3]) : "";
     }
 
     private IReadOnlyList<DefinicionIrregularidad>? _ordenCatalogo;
@@ -357,18 +580,10 @@ public sealed partial class FormPrincipal
         // Poblar el catálogo una sola vez (manuales siempre visibles aunque no haya análisis).
         if (_dgvIrreg.Rows.Count == 0) PoblarFilasCatalogo();
 
-        // Poblar combo de casos (todos los Quake y RS; el usuario elige para derivas/rigidez).
-        var casoActual = _cbCasoIrreg.SelectedItem as string;
-        _cbCasoIrreg.BeginUpdate();
-        _cbCasoIrreg.Items.Clear();
-        foreach (var c in _estado.CasosDetectados)
-            if (c.Tipo == NSR10.EtabsAdapter.Modelos.TipoCaso.Espectral ||
-                c.Tipo == NSR10.EtabsAdapter.Modelos.TipoCaso.EstaticoSismico)
-                _cbCasoIrreg.Items.Add(c.Nombre);
-        if (casoActual is not null && _cbCasoIrreg.Items.Contains(casoActual))
-            _cbCasoIrreg.SelectedItem = casoActual;
-        else if (_cbCasoIrreg.Items.Count > 0) _cbCasoIrreg.SelectedIndex = 0;
-        _cbCasoIrreg.EndUpdate();
+        // Poblar ambos combos (solo casos sísmicos: Quake estático + RS). Pre-llenar con
+        // lo que el usuario había elegido antes, o con CasoRsX/CasoRsY si están asignados.
+        PoblarComboCasoSismico(_cbCasoIrregX, "X");
+        PoblarComboCasoSismico(_cbCasoIrregY, "Y");
 
         _estado.DeteccionesAuto.Clear();
         _lblIrregAviso.Text = "";
@@ -413,10 +628,17 @@ public sealed partial class FormPrincipal
                                   "y vuelve a refrescar para detectar 1aP/1bP (torsión) y 1aA/1bA (piso flexible).";
         }
 
-        var casoFiltro = _cbCasoIrreg.SelectedItem as string;
         var pisoOrden = _estado.Pisos.Select((p, i) => (p.Nombre, i))
             .ToDictionary(x => x.Nombre, x => x.i, StringComparer.OrdinalIgnoreCase);
         int Clave(string p) => pisoOrden.TryGetValue(p, out var i) ? i : int.MaxValue;
+
+        // Casos sísmicos a evaluar en cada dirección. Omitimos una dirección si no hay caso
+        // asignado — pero avisamos para que el usuario sepa que el chequeo quedó incompleto.
+        var casosAEvaluar = new List<(string Caso, string Dir)>();
+        if (!string.IsNullOrEmpty(_estado.CasoIrregX)) casosAEvaluar.Add((_estado.CasoIrregX!, "X"));
+        else AnexarAviso("No hay caso sísmico asignado para dir X (combo 'Dir X'). 1aP/1bP y 1aA/1bA en X no se evaluarán.");
+        if (!string.IsNullOrEmpty(_estado.CasoIrregY)) casosAEvaluar.Add((_estado.CasoIrregY!, "Y"));
+        else AnexarAviso("No hay caso sísmico asignado para dir Y (combo 'Dir Y'). 1aP/1bP y 1aA/1bA en Y no se evaluarán.");
 
         // El nivel base del edificio se excluye de los chequeos de altura y torsión: en
         // Mass Summary el piso base trae solo el peso propio de arranque de columnas/muros
@@ -427,122 +649,127 @@ public sealed partial class FormPrincipal
         if (!string.IsNullOrEmpty(pisoBaseExcluir))
             AnexarAviso($"Nivel base '{pisoBaseExcluir}' excluido de los chequeos 1aP/1bP, 1aA/1bA y 2A (A.4.2).");
 
-        // Torsión (1aP / 1bP) — requiere análisis y caso seleccionado.
-        // NSR-10 A.3.3.1.1 compara el movimiento en la dirección del sismo: para sismo X
-        // se chequea la componente δX; para sismo Y la componente δY. La tabla de ETABS
-        // reporta ambas componentes por caso (DirX y DirY): si no filtráramos, un caso
-        // en Y marcaría irregularidad por el movimiento transversal X — falso positivo.
+        // Torsión (1aP / 1bP) — corre en AMBAS direcciones y combina al final.
         _ultimoTorsionalPorPares.Clear();
         _razonesEtabsUltimas.Clear();
         _lblTorsionalComparativa.Text = "";
-        if (hayAnalisis && !string.IsNullOrEmpty(casoFiltro))
+        if (hayAnalisis && casosAEvaluar.Count > 0)
         {
-            IEnumerable<DriftInput> driftsParaDetector;
-            var dirCasoETABS = DireccionDelCaso(casoFiltro);
-            try
-            {
-                var driftFilas = _estado.Tablas.GetMaxOverAvgDrifts(casoFiltro)
-                    .Where(d => string.Equals(d.Caso, casoFiltro, StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-                foreach (var f in driftFilas)
-                    _razonesEtabsUltimas[(f.Piso, NormalizarDirCorto(f.Direccion))] = f.Razon;
+            var driftsParaDetectorTodos = new List<DriftInput>();
+            var peoresPorDir = new Dictionary<string, (double EtabsPeor, RazonTorsionalPorPares? ParPeor)>();
 
-                // Filtrar a la dirección del caso. Si no se puede inferir, avisar y pasar todo.
-                if (dirCasoETABS is not null)
+            foreach (var (caso, dir) in casosAEvaluar)
+            {
+                try
                 {
-                    int antes = driftFilas.Count;
-                    driftFilas = driftFilas
-                        .Where(f => string.Equals(NormalizarDirCorto(f.Direccion), dirCasoETABS, StringComparison.OrdinalIgnoreCase))
+                    var driftFilas = _estado.Tablas.GetMaxOverAvgDrifts(caso)
+                        .Where(d => string.Equals(d.Caso, caso, StringComparison.OrdinalIgnoreCase))
                         .ToList();
-                    if (driftFilas.Count == 0 && antes > 0)
-                        AnexarAviso($"La tabla no reportó filas con dirección {dirCasoETABS} para el caso " +
-                                    $"'{casoFiltro}' — revisa que el caso efectivamente cargue en {dirCasoETABS}.");
-                }
-                else
-                {
-                    AnexarAviso($"El caso '{casoFiltro}' no está asignado a X o Y en la pestaña Casos. " +
-                                "El chequeo torsional procesa ambas componentes y puede marcar 1aP/1bP por " +
-                                "movimiento transversal al sismo (falso positivo). Asigna CasoRsX/CasoRsY.");
-                }
+                    foreach (var f in driftFilas)
+                        _razonesEtabsUltimas[(f.Piso, NormalizarDirCorto(f.Direccion))] = f.Razon;
 
-                driftsParaDetector = AdaptadorIrregularidades.ADriftInputs(driftFilas);
-            }
-            catch (Exception ex)
-            {
-                AnexarAviso($"No se pudo leer 'Story Max Over Avg Drifts' ({ex.Message}).");
-                driftsParaDetector = Array.Empty<DriftInput>();
-            }
+                    // Filtramos a la dirección objetivo de este caso. El combo del usuario YA
+                    // dice en qué dirección estamos; no inferimos del caso.
+                    var filasDir = driftFilas
+                        .Where(f => string.Equals(NormalizarDirCorto(f.Direccion), dir, StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                    if (filasDir.Count == 0 && driftFilas.Count > 0)
+                        AnexarAviso($"Caso '{caso}' no reportó filas con componente {dir} en Max Over Avg Drifts.");
 
-            // Ruta alterna: chequeo por pares de extremos (NSR-10 A.3.3.1.1 estricto).
-            // Requiere 2+ esquinas definidas por el usuario (o autodetectadas).
-            if (_estado.UsarChequeoTorsionalDetallado)
-            {
-                var dirSismo = dirCasoETABS;
-                if (dirSismo is null)
-                {
-                    AnexarAviso("Chequeo por pares activo pero el caso seleccionado no coincide con " +
-                                "CasoRsX/CasoRsY ni un Quake X/Y. Asigna direcciones en la pestaña Casos. " +
-                                "Mientras tanto se usa la tabla de ETABS.");
-                }
-                else if (_estado.EsquinasTorsionales.Count < 2)
-                {
-                    AnexarAviso("Chequeo por pares activo pero no hay esquinas definidas. " +
-                                "Pulsa 'Detectar automáticamente' o ingresa los 4 joints esquineros. " +
-                                "Mientras tanto se usa la tabla de ETABS.");
-                }
-                else
-                {
-                    try
+                    IEnumerable<DriftInput> driftsEsteCaso = AdaptadorIrregularidades.ADriftInputs(filasDir);
+
+                    // Chequeo detallado por pares (NSR-10 A.3.3.1.1 estricto) si está activo.
+                    if (_estado.UsarChequeoTorsionalDetallado)
                     {
-                        var razonesPares = CalcularRazonesPorPares(casoFiltro, dirSismo);
-                        if (razonesPares.Count > 0)
+                        if (_estado.EsquinasTorsionales.Count < 2)
                         {
-                            foreach (var r in razonesPares)
-                                _ultimoTorsionalPorPares[(r.Piso, r.Direccion)] = r;
-                            driftsParaDetector = ChequeoTorsionalDetallado.ADriftInputs(razonesPares);
-
-                            double peorEtabs = _razonesEtabsUltimas
-                                .Where(kv => string.Equals(kv.Key.Item2, dirSismo, StringComparison.OrdinalIgnoreCase))
-                                .Select(kv => kv.Value).DefaultIfEmpty(1).Max();
-                            var peor = razonesPares.MaxBy(r => r.Razon)!;
-                            _lblTorsionalComparativa.Text =
-                                $"Peor piso dir {dirSismo}: ETABS {peorEtabs:F3}  →  por pares " +
-                                $"{peor.Razon:F3} (piso {peor.Piso}, {peor.LadoA.Joints.Count + peor.LadoB.Joints.Count} esquinas).";
+                            AnexarAviso("Chequeo por pares activo pero no hay esquinas definidas. " +
+                                        "Pulsa 'Detectar automáticamente'. Mientras tanto se usa la tabla de ETABS.");
                         }
                         else
                         {
-                            AnexarAviso("Chequeo por pares no produjo resultados — revisa que los joints " +
-                                        "esquineros existan y tengan derivas en el caso. Se usa la tabla de ETABS.");
+                            try
+                            {
+                                var razonesPares = CalcularRazonesPorPares(caso, dir);
+                                if (razonesPares.Count > 0)
+                                {
+                                    foreach (var r in razonesPares)
+                                        _ultimoTorsionalPorPares[(r.Piso, r.Direccion)] = r;
+                                    driftsEsteCaso = ChequeoTorsionalDetallado.ADriftInputs(razonesPares);
+
+                                    var peorPar = razonesPares.MaxBy(r => r.Razon)!;
+                                    double peorEtabsDir = _razonesEtabsUltimas
+                                        .Where(kv => string.Equals(kv.Key.Item2, dir, StringComparison.OrdinalIgnoreCase))
+                                        .Select(kv => kv.Value).DefaultIfEmpty(1).Max();
+                                    peoresPorDir[dir] = (peorEtabsDir, peorPar);
+                                }
+                                else
+                                {
+                                    AnexarAviso($"Chequeo por pares no produjo resultados en dir {dir} — se usa la tabla de ETABS.");
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                AnexarAviso($"Chequeo por pares dir {dir} falló ({ex.Message}). Se usa la tabla.");
+                            }
                         }
                     }
-                    catch (Exception ex)
-                    {
-                        AnexarAviso($"Chequeo por pares falló ({ex.Message}). Se usa la tabla de ETABS.");
-                    }
+
+                    driftsParaDetectorTodos.AddRange(driftsEsteCaso);
+                }
+                catch (Exception ex)
+                {
+                    AnexarAviso($"Dir {dir}: no se pudo leer 'Story Max Over Avg Drifts' ({ex.Message}).");
                 }
             }
 
-            var (r1aP, r1bP) = DetectorAutomatico.DetectarTorsionales(driftsParaDetector, pisoBaseExcluir);
+            // Label comparativo: una línea por dirección con el peor piso.
+            if (peoresPorDir.Count > 0)
+            {
+                _lblTorsionalComparativa.Text = string.Join("  ·  ",
+                    peoresPorDir.Select(kv =>
+                        $"Dir {kv.Key}: ETABS {kv.Value.EtabsPeor:F3} → pares {kv.Value.ParPeor!.Razon:F3} (piso {kv.Value.ParPeor.Piso})"));
+            }
+
+            // Detector unificado: la lista mezcla DriftInput de X y Y; el Core preserva la
+            // dirección por fila, así que las ocurrencias quedan correctamente etiquetadas.
+            var (r1aP, r1bP) = DetectorAutomatico.DetectarTorsionales(driftsParaDetectorTodos, pisoBaseExcluir);
+            r1aP = ReescribirNotaPorDireccion(r1aP, "δmax/δprom");
+            r1bP = ReescribirNotaPorDireccion(r1bP, "δmax/δprom");
             if (r1aP is not null) _estado.DeteccionesAuto[CodigoIrregularidad.Irreg_1aP] = r1aP;
             if (r1bP is not null) _estado.DeteccionesAuto[CodigoIrregularidad.Irreg_1bP] = r1bP;
         }
 
-        // Piso flexible (1aA / 1bA) — requiere análisis y caso seleccionado.
-        if (hayAnalisis && !string.IsNullOrEmpty(casoFiltro))
+        // Piso flexible (1aA / 1bA) — corre en AMBAS direcciones y combina.
+        if (hayAnalisis && casosAEvaluar.Count > 0)
         {
-            try
+            var rigidezInputsTodos = new List<RigidezInput>();
+            foreach (var (caso, dir) in casosAEvaluar)
             {
-                var rigidezFilas = _estado.Tablas.GetStoryStiffness(casoFiltro)
-                    .Where(r => string.Equals(r.Caso, casoFiltro, StringComparison.OrdinalIgnoreCase));
-                var rigidezInputs = AdaptadorIrregularidades.ARigidezInputs(rigidezFilas).ToList();
-                rigidezInputs.Sort((a, b) => Clave(a.Piso).CompareTo(Clave(b.Piso)));
-                var (r1aA, r1bA) = DetectorAutomatico.DetectarPisoFlexible(rigidezInputs, pisoBaseExcluir);
+                try
+                {
+                    var rigidezFilas = _estado.Tablas.GetStoryStiffness(caso)
+                        .Where(r => string.Equals(r.Caso, caso, StringComparison.OrdinalIgnoreCase))
+                        .Where(r => string.Equals(NormalizarDirCorto(r.Direccion), dir, StringComparison.OrdinalIgnoreCase));
+                    rigidezInputsTodos.AddRange(AdaptadorIrregularidades.ARigidezInputs(rigidezFilas));
+                }
+                catch (Exception ex)
+                {
+                    AnexarAviso($"Dir {dir}: no se pudo leer 'Story Stiffness' ({ex.Message}).");
+                }
+            }
+            if (rigidezInputsTodos.Count > 0)
+            {
+                rigidezInputsTodos.Sort((a, b) =>
+                {
+                    int c = Clave(a.Piso).CompareTo(Clave(b.Piso));
+                    return c != 0 ? c : string.Compare(a.Direccion, b.Direccion, StringComparison.Ordinal);
+                });
+                var (r1aA, r1bA) = DetectorAutomatico.DetectarPisoFlexible(rigidezInputsTodos, pisoBaseExcluir);
+                r1aA = ReescribirNotaPorDireccion(r1aA, "K_i/K_sup");
+                r1bA = ReescribirNotaPorDireccion(r1bA, "K_i/K_sup");
                 if (r1aA is not null) _estado.DeteccionesAuto[CodigoIrregularidad.Irreg_1aA] = r1aA;
                 if (r1bA is not null) _estado.DeteccionesAuto[CodigoIrregularidad.Irreg_1bA] = r1bA;
-            }
-            catch (Exception ex)
-            {
-                AnexarAviso($"No se pudo leer 'Story Stiffness' ({ex.Message}).");
             }
         }
 
@@ -628,6 +855,65 @@ public sealed partial class FormPrincipal
         else _lblIrregAviso.Text += "  •  " + texto;
     }
 
+    /// <summary>Puebla el combo con los casos sísmicos del modelo (Quake estático + RS).
+    /// Pre-selecciona en orden: (1) la preferencia previa del usuario para esta dirección
+    /// (<c>_estado.CasoIrreg*</c>), (2) el caso RS* asignado en la pestaña Casos para la
+    /// misma dirección, (3) cualquier caso cuyo nombre sugiera esa dirección, (4) el primero
+    /// de la lista. La elección queda escrita en <c>_estado.CasoIrreg*</c>.</summary>
+    private void PoblarComboCasoSismico(ComboBox combo, string dir)
+    {
+        var casosSismicos = _estado.CasosDetectados
+            .Where(c => c.Tipo == NSR10.EtabsAdapter.Modelos.TipoCaso.Espectral ||
+                        c.Tipo == NSR10.EtabsAdapter.Modelos.TipoCaso.EstaticoSismico)
+            .Select(c => c.Nombre)
+            .ToList();
+
+        combo.BeginUpdate();
+        combo.Items.Clear();
+        foreach (var n in casosSismicos) combo.Items.Add(n);
+
+        string? preferencia = dir == "X" ? _estado.CasoIrregX : _estado.CasoIrregY;
+        string? casoRsPrevio = dir == "X" ? _estado.CasoRsX : _estado.CasoRsY;
+        string? elegido = null;
+
+        if (preferencia is not null && casosSismicos.Contains(preferencia)) elegido = preferencia;
+        else if (casoRsPrevio is not null && casosSismicos.Contains(casoRsPrevio)) elegido = casoRsPrevio;
+        else elegido = casosSismicos.FirstOrDefault(n =>
+            DireccionDelCaso(n) is string d && string.Equals(d, dir, StringComparison.OrdinalIgnoreCase));
+        if (elegido is null && casosSismicos.Count > 0) elegido = casosSismicos[0];
+
+        if (elegido is not null) combo.SelectedItem = elegido;
+        if (dir == "X") _estado.CasoIrregX = elegido;
+        else _estado.CasoIrregY = elegido;
+        combo.EndUpdate();
+    }
+
+    /// <summary>Reescribe la nota de una detección automática agrupando las ocurrencias por
+    /// dirección: "X: 3 pisos (peor 1.45) · Y: 1 piso (1.21)". Hace explícito el resumen
+    /// cuando el chequeo corre en ambas direcciones simultáneamente.</summary>
+    private static DeteccionAutomatica? ReescribirNotaPorDireccion(
+        DeteccionAutomatica? det, string etiquetaValor)
+    {
+        if (det is null) return null;
+        var porDir = det.Detalles
+            .GroupBy(d => string.IsNullOrEmpty(d.Direccion) ? "—" : d.Direccion.ToUpperInvariant())
+            .OrderBy(g => g.Key)
+            .ToList();
+        if (porDir.Count == 0) return det;
+
+        var partes = porDir.Select(g =>
+        {
+            int n = g.Count();
+            double peor = g.Max(x => x.Valor);
+            return n == 1
+                ? $"Dir {g.Key}: 1 piso ({etiquetaValor} = {peor:F3})"
+                : $"Dir {g.Key}: {n} pisos (peor {etiquetaValor} = {peor:F3})";
+        });
+        string nota = string.Join("  ·  ", partes);
+        var evalMod = det.Evaluacion with { Nota = nota };
+        return det with { Evaluacion = evalMod };
+    }
+
     /// <summary>Normaliza "U1"/"X"/"Ux" → "X"; "U2"/"Y"/"Uy" → "Y"; otros → lo que venga.</summary>
     private static string NormalizarDirCorto(string d)
     {
@@ -669,30 +955,116 @@ public sealed partial class FormPrincipal
         return null;
     }
 
-    /// <summary>Carga (o reutiliza) el inventario de joints verticales del modelo, con sus
-    /// coordenadas y piso asignado por elevación.</summary>
+    /// <summary>Carga (o reutiliza) el inventario de joints verticales del modelo. Cada
+    /// joint ya trae Name (interno), Label (visible al usuario) y Story asignados por
+    /// ETABS en el reader — no hay que inferir el piso por elevación.</summary>
     private IReadOnlyDictionary<string, NSR10.EtabsAdapter.Modelos.JointVertical> GetJointsVerticalesCache()
     {
         if (_estado.JointsVerticales.Count > 0) return _estado.JointsVerticales;
 
         var crudos = _estado.Verticales.ListarJointsVerticales();
-        var conPiso = _estado.Verticales.AsignarPisos(crudos, _estado.Pisos);
         _estado.JointsVerticales.Clear();
-        foreach (var j in conPiso) _estado.JointsVerticales[j.Name] = j;
+        foreach (var j in crudos) _estado.JointsVerticales[j.Name] = j;
+
+        // Si al autocargar el JSON del proyecto quedaron esquinas pendientes como
+        // coordenadas X,Y, ahora que el cache está poblado las resolvemos a Names.
+        ProyectoConfigMapper.ResolverEsquinasPendientes(_estado);
         return _estado.JointsVerticales;
+    }
+
+    /// <summary>Devuelve el Label (lo que el usuario ve en ETABS) a partir del Name (unique
+    /// interno) consultando el cache. Si no está en el cache, devuelve el Name sin tocar.</summary>
+    private string LabelDeName(string name)
+        => _estado.JointsVerticales.TryGetValue(name, out var j) ? j.Label : name;
+
+    /// <summary>Resuelve una entrada de usuario (típicamente un Label como "8" o "36") al
+    /// Name interno correspondiente, usando el piso objetivo (primer piso aéreo) para
+    /// desambiguar — porque los Labels se repiten por piso. Si no encuentra match por Label,
+    /// asume que el usuario escribió un Name directo y lo devuelve tal cual.</summary>
+    private string ResolverNameDesdeEntrada(string entrada, string? pisoObjetivo)
+    {
+        if (string.IsNullOrEmpty(entrada)) return entrada;
+        var cache = _estado.JointsVerticales;
+
+        // 1) Si lo que escribió es ya un Name válido en el cache, listo.
+        if (cache.ContainsKey(entrada)) return entrada;
+
+        // 2) Buscar por Label + piso objetivo.
+        if (!string.IsNullOrEmpty(pisoObjetivo))
+        {
+            var porLabelPiso = cache.Values.FirstOrDefault(j =>
+                string.Equals(j.Label, entrada, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(j.Story, pisoObjetivo, StringComparison.OrdinalIgnoreCase));
+            if (porLabelPiso is not null) return porLabelPiso.Name;
+        }
+
+        // 3) Buscar por Label en cualquier piso (si el usuario no definió PisoBase y el
+        // Label es único en el modelo). Si hay colisión, tomamos el primero — no ideal
+        // pero mejor que fallar.
+        var porLabel = cache.Values.FirstOrDefault(j =>
+            string.Equals(j.Label, entrada, StringComparison.OrdinalIgnoreCase));
+        if (porLabel is not null) return porLabel.Name;
+
+        // 4) No se pudo resolver: devolver lo que escribió (que fallará aguas abajo pero
+        // con mensaje claro).
+        return entrada;
     }
 
     /// <summary>Calcula la razón torsional por pares de extremos (NSR-10 A.3.3.1.1) para el
     /// caso y dirección dados, usando las esquinas del edificio que el usuario definió
     /// (o que la autodetección encontró) y los desplazamientos de arranque de los
-    /// elementos verticales en cada piso.</summary>
+    /// elementos verticales en cada piso.
+    ///
+    /// Las 4 esquinas se guardan como Names de un solo piso (típicamente el primer aéreo).
+    /// Pero el chequeo se debe aplicar en TODOS los pisos: se expanden las 4 esquinas base
+    /// a los joints equivalentes en todos los pisos por coincidencia de coordenada (X, Y)
+    /// — asume columnas pasantes.</summary>
     private IReadOnlyList<NSR10.Core.Modelos.RazonTorsionalPorPares>
         CalcularRazonesPorPares(string caso, string dirSismo)
     {
         var jointsMap = GetJointsVerticalesCache();
         if (jointsMap.Count == 0) return Array.Empty<NSR10.Core.Modelos.RazonTorsionalPorPares>();
+        var esquinasExpandidas = ExpandirEsquinasATodosLosPisos(_estado.EsquinasTorsionales);
         var derivas = _estado.Derivas.LeerDerivasPorJoint(caso, dirSismo, jointsMap);
-        return ChequeoTorsionalDetallado.CalcularRazonesPorPares(_estado.EsquinasTorsionales, derivas);
+        return ChequeoTorsionalDetallado.CalcularRazonesPorPares(esquinasExpandidas, derivas);
+    }
+
+    /// <summary>Convierte los 4 Names "esquinas base" (de un solo piso) al conjunto completo
+    /// de Names equivalentes en TODOS los pisos del modelo, por coincidencia de coordenadas
+    /// globales (X, Y) con tolerancia pequeña. Asume que las columnas esquineras son
+    /// pasantes (misma X, Y en cada piso). Si una columna termina a mitad de altura, solo
+    /// aparece en los pisos donde existe — los pisos superiores simplemente no incluirán
+    /// ese Name y el cálculo por pares seguirá funcionando con los que queden.</summary>
+    private IReadOnlyCollection<string> ExpandirEsquinasATodosLosPisos(
+        IReadOnlyCollection<string> esquinasBase,
+        double tolerancia = 0.05)
+    {
+        if (esquinasBase.Count == 0) return esquinasBase;
+        var cache = _estado.JointsVerticales;
+
+        // Coordenadas de las esquinas base.
+        var posiciones = new List<(double X, double Y)>();
+        foreach (var nm in esquinasBase)
+            if (cache.TryGetValue(nm, out var j))
+                posiciones.Add((j.X, j.Y));
+        if (posiciones.Count == 0) return esquinasBase;
+
+        // Para cada joint del cache: si su (X, Y) coincide con alguna de las 4 posiciones
+        // esquineras dentro de la tolerancia, lo agregamos. Esto captura automáticamente
+        // las 4 columnas pasantes en todos los pisos.
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var j in cache.Values)
+        {
+            foreach (var (px, py) in posiciones)
+            {
+                if (Math.Abs(j.X - px) <= tolerancia && Math.Abs(j.Y - py) <= tolerancia)
+                {
+                    set.Add(j.Name);
+                    break;
+                }
+            }
+        }
+        return set;
     }
 
     /// <summary>Devuelve el nombre del piso inmediatamente sobre el nivel base — el nivel
@@ -877,7 +1249,8 @@ public sealed partial class FormPrincipal
             .OrderBy(r => Clave(r.Piso)).ToList();
 
         string FmtDelta(double d) => d.ToString("0.000000", System.Globalization.CultureInfo.InvariantCulture);
-        string FmtJoints(ParExtremo p) => $"{p.Etiqueta} [{string.Join(",", p.Joints.Select(j => j.JointId))}]";
+        string FmtJoints(ParExtremo p)
+            => $"{p.Etiqueta} [{string.Join(",", p.Joints.Select(j => LabelDeName(j.JointId)))}]";
 
         foreach (var r in ordenadas)
         {
@@ -923,5 +1296,28 @@ public sealed partial class FormPrincipal
                             $"R = φa·φp·φr·R0 = {r.R:F3}   " +
                             (r.EsIrregular ? "→ IRREGULAR (p=0.90)" : "→ regular (p=0.80)");
         _lblIrregRes.ForeColor = r.EsIrregular ? Color.DarkOrange : Color.DarkGreen;
+
+        AgregarSnapshotHistorialSiCambio(r);
+    }
+
+    /// <summary>Agrega una entrada al historial del proyecto si el R resultante cambió
+    /// respecto a la última corrida registrada. Mantiene solo las últimas 20 entradas para
+    /// no inflar el JSON indefinidamente.</summary>
+    private void AgregarSnapshotHistorialSiCambio(ResultadoIrregularidades r)
+    {
+        var ultimo = _estado.Historial.Count > 0 ? _estado.Historial[^1] : null;
+        if (ultimo is not null && Math.Abs(ultimo.R - r.R) < 1e-6) return;
+
+        var snap = new SnapshotCorrida
+        {
+            Timestamp = DateTime.Now,
+            R = r.R, PhiP = r.PhiP, PhiA = r.PhiA, PhiR = r.PhiR, R0 = r.R0,
+            EsIrregular = r.EsIrregular,
+            Nota = r.EsIrregular ? "IRREGULAR" : "regular",
+        };
+        _estado.Historial.Add(snap);
+        // Trim a 20 más recientes.
+        while (_estado.Historial.Count > 20) _estado.Historial.RemoveAt(0);
+        MarcarConfigSucia();
     }
 }

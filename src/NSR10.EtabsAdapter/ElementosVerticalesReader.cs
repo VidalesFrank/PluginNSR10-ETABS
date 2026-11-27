@@ -39,13 +39,23 @@ public sealed class ElementosVerticalesReader
             Check.Ok(modelo.PointObj.GetCoordCartesian(id, ref x, ref y, ref z, "Global"),
                 $"PointObj.GetCoordCartesian({id})");
 
-            // Historia del joint: por qué piso pertenece. En ETABS el joint se asocia al piso
-            // cuya elevación coincide con la Z del joint. Como no hay API directa, lo
-            // resolvemos luego comparando contra la lista de pisos; aquí dejamos un placeholder
-            // y lo etiqueta el llamador. Mantener acoplamiento bajo: asignamos cadena vacía.
+            // ETABS mantiene Name (único global, lo da la API) y Label (visible al usuario,
+            // único por piso). Para toda la UI el usuario necesita ver Label; para los joins
+            // con Results.JointDrifts seguimos usando Name. GetLabelFromName devuelve también
+            // el piso del joint — más confiable que calcular por elevación con tolerancia.
+            string label = string.Empty, story = string.Empty;
+            if (modelo.PointObj.GetLabelFromName(id, ref label, ref story) != 0)
+            {
+                // Fallback: si ETABS no puede resolver, mostramos el Name interno para que
+                // el usuario pueda identificar manualmente y el flujo no se rompe.
+                label = id;
+                story = string.Empty;
+            }
+
             lista.Add(new JointVertical(
                 Name: id,
-                Story: string.Empty,
+                Label: label,
+                Story: story,
                 X: x, Y: y, Z: z,
                 ViveEnColumna: jointsEnColumna.Contains(id),
                 ViveEnMuro: jointsEnMuro.Contains(id)));
@@ -165,25 +175,49 @@ public sealed class ElementosVerticalesReader
         return new EsquinasDetectadas(ids, pool.Count, usarSoloCols, dists);
     }
 
-    /// <summary>Asigna a cada <see cref="JointVertical"/> el piso al que pertenece, haciendo
-    /// coincidencia por elevación. Se toma el piso <i>cuya elevación es igual o la
-    /// inmediatamente inferior</i> a la Z del joint — joints de arranque cuelgan de su
-    /// piso superior en ETABS. Toleranciado a 1 mm.</summary>
-    public IReadOnlyList<JointVertical> AsignarPisos(
-        IReadOnlyList<JointVertical> joints,
-        IReadOnlyList<Piso> pisosAscendentes)
-    {
-        if (pisosAscendentes.Count == 0) return joints;
-        const double TOL = 1e-3;
-        var pisos = pisosAscendentes.OrderBy(p => p.Elevacion).ToList();
+    /// <summary>Conteo por categorías de clasificación de frames según el design orientation
+    /// que ETABS asignó. Útil para diagnosticar casos en los que un modelo tiene frames
+    /// verticales que NO caen como <c>Column</c> y por eso no entran al pool de candidatos
+    /// de esquinas.</summary>
+    public sealed record DiagnosticoFrames(int Total, int Columna, int Viga, int Otros, int Error);
 
-        var resultado = new List<JointVertical>(joints.Count);
-        foreach (var j in joints)
+    public DiagnosticoFrames DiagnosticarFrames()
+    {
+        var modelo = _sesion.Modelo;
+        int num = 0; string[] nombres = Array.Empty<string>();
+        Check.Ok(modelo.FrameObj.GetNameList(ref num, ref nombres), "FrameObj.GetNameList");
+        int cCol = 0, cVig = 0, cOtr = 0, cErr = 0;
+        foreach (var f in nombres)
         {
-            // Coincidencia exacta (±1 mm) con la elevación de algún piso.
-            var piso = pisos.FirstOrDefault(p => Math.Abs(p.Elevacion - j.Z) <= TOL);
-            resultado.Add(j with { Story = piso?.Nombre ?? string.Empty });
+            eFrameDesignOrientation o = eFrameDesignOrientation.Null;
+            if (modelo.FrameObj.GetDesignOrientation(f, ref o) != 0) { cErr++; continue; }
+            switch (o)
+            {
+                case eFrameDesignOrientation.Column: cCol++; break;
+                case eFrameDesignOrientation.Beam: cVig++; break;
+                default: cOtr++; break;
+            }
         }
-        return resultado;
+        return new DiagnosticoFrames(num, cCol, cVig, cOtr, cErr);
     }
+
+    /// <summary>Conteo por categorías de clasificación de áreas (walls vs otros).</summary>
+    public sealed record DiagnosticoAreas(int Total, int Muro, int Otros, int Error);
+
+    public DiagnosticoAreas DiagnosticarAreas()
+    {
+        var modelo = _sesion.Modelo;
+        int num = 0; string[] nombres = Array.Empty<string>();
+        Check.Ok(modelo.AreaObj.GetNameList(ref num, ref nombres), "AreaObj.GetNameList");
+        int cMur = 0, cOtr = 0, cErr = 0;
+        foreach (var a in nombres)
+        {
+            eAreaDesignOrientation o = eAreaDesignOrientation.Null;
+            if (modelo.AreaObj.GetDesignOrientation(a, ref o) != 0) { cErr++; continue; }
+            if (o == eAreaDesignOrientation.Wall) cMur++;
+            else cOtr++;
+        }
+        return new DiagnosticoAreas(num, cMur, cOtr, cErr);
+    }
+
 }
